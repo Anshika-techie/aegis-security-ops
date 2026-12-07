@@ -1,28 +1,72 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { getAttackSeries, getAttackSummary, getSeverityDistribution } from '../data/mock';
-import { formatDateTime, formatDelta, formatNumber } from '../lib/format';
+import { useApiResource } from '../lib/useApiResource';
+import { formatDateTime, formatNumber } from '../lib/format';
 import { Badge, Button, ChartCard, PageHeader, ProgressBar, SeverityBadge } from '../components/ui/Primitives';
 import { BarSeries, SeverityStrip } from '../components/ui/Charts';
 import DataTable from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Overlays';
 import { SEVERITY_COLORS, SERIES_COLORS } from '../lib/colors';
 
+const ATTACK_LABELS = {
+  sql_injection: { name: 'SQL Injection', short: 'SQLi', mitre: 'T1190' },
+  xss: { name: 'Cross-Site Scripting', short: 'XSS', mitre: 'T1059.007' },
+  brute_force: { name: 'Brute Force', short: 'Brute force', mitre: 'T1110' },
+  path_traversal: { name: 'Path Traversal', short: 'Traversal', mitre: 'T1083' },
+};
+
 export default function Attacks() {
   const { range } = useApp();
-  const attacks = useMemo(() => getAttackSummary(), []);
-  const series = useMemo(() => getAttackSeries(range), [range]);
+  const { data: stats, error, loading } = useApiResource(`/security/stats?range=${range}`);
+  const attacks = useMemo(
+    () =>
+      Object.entries(stats?.attack_details ?? {})
+        .filter(([, details]) => details.occurrences > 0)
+        .map(([id, details]) => {
+          const label = ATTACK_LABELS[id] ?? { name: id.replaceAll('_', ' '), short: id, mitre: 'N/A' };
+          const severityCounts = Object.entries(details.severity_counts ?? {}).map(([severity, count]) => ({
+            severity,
+            count,
+          }));
+          const severity = [...severityCounts].sort((a, b) => b.count - a.count)[0]?.severity ?? 'Low';
+          return {
+            id,
+            name: label.name,
+            short: label.short,
+            mitre: label.mitre,
+            severity,
+            severityCounts,
+            occurrences: details.occurrences,
+            critical: details.critical_count,
+            topEndpoint: details.top_endpoint ?? '—',
+            endpoint: details.top_endpoint ?? '—',
+            latest: details.latest,
+            description: `${details.occurrences} event records persisted for this detection category in the selected range.`,
+            mitigation: `${details.blocked_count} of ${details.occurrences} matching event records were blocked.`,
+          };
+        }),
+    [stats],
+  );
+  const series = useMemo(
+    () =>
+      (stats?.daily_statistics ?? []).map((item) => ({
+        ...item,
+        label: item.date.slice(5),
+        attacks: item.attacks,
+        blocked: item.blocked,
+      })),
+    [stats],
+  );
   const [active, setActive] = useState(null);
-
-  const severity = useMemo(() => {
-    const distribution = getSeverityDistribution(range);
-    return Object.entries(distribution).map(([label, value]) => ({
-      label,
-      value,
-      color: SEVERITY_COLORS[label],
-    }));
-  }, [range]);
-
+  const severity = useMemo(
+    () =>
+      Object.entries(stats?.severity_statistics ?? {}).map(([label, value]) => ({
+        label,
+        value,
+        color: SEVERITY_COLORS[label],
+      })),
+    [stats],
+  );
   const total = attacks.reduce((sum, attack) => sum + attack.occurrences, 0);
 
   const columns = [
@@ -44,19 +88,15 @@ export default function Attacks() {
       render: (row) => <span className="mono">{formatNumber(row.occurrences)}</span>,
     },
     {
-      key: 'trend',
-      header: 'Trend',
+      key: 'latest',
+      header: 'Last observed',
       align: 'right',
       render: (row) => (
-        <span
-          className="mono"
-          style={{ color: row.trend > 0 ? 'var(--red)' : 'var(--teal)', fontSize: 11.5 }}
-          title="Change versus the prior 30 days"
-        >
-          {formatDelta(row.trend)}
+        <span className="mono" style={{ fontSize: 11.5 }}>
+          {row.latest ? formatDateTime(row.latest) : '—'}
         </span>
       ),
-      sortValue: (row) => row.trend,
+      sortValue: (row) => (row.latest ? new Date(row.latest).getTime() : 0),
     },
     {
       key: 'critical',
@@ -68,13 +108,6 @@ export default function Attacks() {
       key: 'topEndpoint',
       header: 'Most targeted endpoint',
       render: (row) => <span className="mono" style={{ fontSize: 11.5 }}>{row.topEndpoint}</span>,
-    },
-    {
-      key: 'latest',
-      header: 'Last observed',
-      align: 'right',
-      render: (row) => <span className="mono" style={{ fontSize: 11.5 }}>{formatDateTime(row.latest)}</span>,
-      sortValue: (row) => new Date(row.latest).getTime(),
     },
     {
       key: 'actions',
@@ -94,18 +127,19 @@ export default function Attacks() {
       <PageHeader
         eyebrow="Security monitoring"
         title="Detected attacks"
-        description="Attack families observed against protected endpoints, with volume, severity profile and current mitigation."
+        description="Attack categories and counts derived from persisted security events."
         actions={
           <span className="inline">
             <Badge tone="critical" dot>
-              {attacks.filter((attack) => attack.severity === 'Critical').length} critical families
+              {attacks.filter((attack) => attack.critical > 0).length} categories with critical events
             </Badge>
-            <Badge tone="neutral" dot>
-              {formatNumber(total)} total occurrences
-            </Badge>
+            <Badge tone="neutral" dot>{formatNumber(total)} event records</Badge>
           </span>
         }
       />
+
+      {error ? <div className="form-banner form-banner--error" role="alert">{error}</div> : null}
+      {loading && !stats ? <p className="record-sub" role="status">Loading attack statistics…</p> : null}
 
       <div className="grid grid--2">
         <div className="card">
@@ -114,13 +148,13 @@ export default function Attacks() {
               data={series.slice(-14)}
               height={200}
               series={[
-                { key: 'attacks', label: 'Attempts', color: SERIES_COLORS.attacks },
-                { key: 'blocked', label: 'Blocked', color: SERIES_COLORS.blocked },
+                { key: 'attacks', label: 'Recorded events', color: SERIES_COLORS.attacks },
+                { key: 'blocked', label: 'Distinct blocked requests', color: SERIES_COLORS.blocked },
               ]}
             />
           </div>
         </div>
-        <ChartCard title="Severity profile" subtitle="All detected threats in range">
+        <ChartCard title="Severity profile" subtitle="Persisted detection events in range">
           <SeverityStrip data={severity} />
         </ChartCard>
       </div>
@@ -135,10 +169,10 @@ export default function Attacks() {
               </div>
               <p style={{ fontSize: 15, fontWeight: 600 }}>{attack.name}</p>
               <p className="record-sub">
-                {formatNumber(attack.occurrences)} occurrences · {attack.critical} critical
+                {formatNumber(attack.occurrences)} events · {attack.critical} critical
               </p>
               <ProgressBar
-                value={(attack.occurrences / attacks[0].occurrences) * 100}
+                value={attacks[0]?.occurrences ? (attack.occurrences / attacks[0].occurrences) * 100 : 0}
                 tone={attack.severity === 'Critical' ? 'red' : attack.severity === 'High' ? 'amber' : 'blue'}
                 label={attack.name}
               />
@@ -148,12 +182,12 @@ export default function Attacks() {
         ))}
       </div>
 
-      <ChartCard flush title="Attack catalogue" subtitle="Detection coverage per attack family">
+      <ChartCard flush title="Attack catalogue" subtitle="Detection categories present in backend events">
         <DataTable
           rows={attacks}
           columns={columns}
           pageSize={8}
-          searchPlaceholder="Search attack family, MITRE technique or endpoint…"
+          searchPlaceholder="Search attack category, MITRE technique or endpoint…"
           getSearchText={(row) =>
             [row.name, row.short, row.mitre, row.topEndpoint, row.description].join(' ').toLowerCase()
           }
@@ -164,6 +198,8 @@ export default function Attacks() {
               options: ['Critical', 'High', 'Medium', 'Low'].map((value) => ({ value, label: value })),
             },
           ]}
+          emptyTitle="No attack events recorded"
+          emptyText="The backend will show categories after it records security detections."
         />
       </ChartCard>
 
@@ -182,22 +218,13 @@ export default function Attacks() {
             </div>
             <p className="modal-copy">{active.description}</p>
             <div className="meta-list">
-              <div className="meta-row">
-                <span>Primary endpoint</span>
-                <span className="mono">{active.endpoint}</span>
-              </div>
-              <div className="meta-row">
-                <span>Most targeted</span>
-                <span className="mono">{active.topEndpoint}</span>
-              </div>
+              <div className="meta-row"><span>Primary endpoint</span><span className="mono">{active.endpoint}</span></div>
+              <div className="meta-row"><span>Most targeted</span><span className="mono">{active.topEndpoint}</span></div>
               <div className="meta-row">
                 <span>Last observed</span>
-                <span className="mono">{formatDateTime(active.latest)}</span>
+                <span className="mono">{active.latest ? formatDateTime(active.latest) : '—'}</span>
               </div>
-              <div className="meta-row">
-                <span>Critical events</span>
-                <span className="mono">{active.critical}</span>
-              </div>
+              <div className="meta-row"><span>Critical events</span><span className="mono">{active.critical}</span></div>
             </div>
             <div className="notice">{active.mitigation}</div>
             <div className="stack stack--sm">

@@ -19,7 +19,7 @@ function scorePassword(password) {
 const STRENGTH_LABELS = ['Too short', 'Weak', 'Fair', 'Good', 'Strong'];
 
 export default function Register() {
-  const { user, register } = useApp();
+  const { user, authReady, authError, register } = useApp();
   const navigate = useNavigate();
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
   const [showPassword, setShowPassword] = useState(false);
@@ -31,6 +31,10 @@ export default function Register() {
   const [submitting, setSubmitting] = useState(false);
 
   const strength = useMemo(() => scorePassword(form.password), [form.password]);
+
+  if (!authReady) {
+    return <div className="auth-shell" role="status">Checking your session…</div>;
+  }
 
   if (user) {
     return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />;
@@ -55,20 +59,18 @@ export default function Register() {
     return Object.keys(next).length === 0;
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setFormError('');
     if (!validate()) return;
     setSubmitting(true);
-    window.setTimeout(() => {
-      const result = register(form);
-      setSubmitting(false);
-      if (!result.ok) {
-        setFormError(result.message);
-        return;
-      }
-      navigate('/dashboard', { replace: true });
-    }, 420);
+    const result = await register(form);
+    setSubmitting(false);
+    if (!result.ok) {
+      setFormError(result.message);
+      return;
+    }
+    navigate('/dashboard', { replace: true });
   }
 
   return (
@@ -104,20 +106,20 @@ export default function Register() {
                 <span>02</span>
                 <div>
                   <strong>Review your posture</strong>
-                  <p>Start from a pre-populated demonstration workspace.</p>
+                  <p>Review security events recorded by your Aegis API.</p>
                 </div>
               </li>
               <li>
                 <span>03</span>
                 <div>
                   <strong>Investigate and report</strong>
-                  <p>Use events, intelligence and reporting together.</p>
+                  <p>Use persisted events and reports; intelligence fixtures are labelled.</p>
                 </div>
               </li>
             </ul>
           </div>
 
-          <p className="auth-legal">Aegis demo environment · No production data is stored or transmitted.</p>
+          <p className="auth-legal">New accounts are registered as security analysts.</p>
         </div>
       </section>
 
@@ -130,6 +132,11 @@ export default function Register() {
           {formError ? (
             <div className="form-banner form-banner--error" role="alert">
               {formError}
+            </div>
+          ) : null}
+          {authError ? (
+            <div className="form-banner form-banner--error" role="alert">
+              {authError}
             </div>
           ) : null}
 
@@ -262,7 +269,7 @@ export default function Register() {
         open={termsOpen}
         onClose={() => setTermsOpen(false)}
         title="Terms of service"
-        subtitle="Demonstration environment"
+        subtitle="Account and data handling"
         footer={
           <>
             <Button onClick={() => setTermsOpen(false)}>Close</Button>
@@ -280,14 +287,14 @@ export default function Register() {
         }
       >
         <p className="modal-copy">
-          Aegis is a frontend demonstration. Accounts and preferences are stored only in this browser's
-          local storage and are not transmitted to a server.
+          Aegis stores registered accounts and supported security-event metadata in the backend's configured database.
+          Passwords are hashed and request bodies are not retained by the event logger.
         </p>
         <ul className="terms-list">
-          <li>Use the workspace only for evaluation and demonstration.</li>
-          <li>Do not enter real credentials, personal data or production telemetry.</li>
-          <li>Mock security data is generated deterministically for illustration.</li>
-          <li>Clearing browser storage removes locally created demo accounts.</li>
+          <li>New registrations receive the analyst role; administrator access is assigned through a restricted backend process.</li>
+          <li>Do not submit passwords, bearer tokens, or sensitive payloads as security-event content.</li>
+          <li>Sample threat-intelligence content is illustrative and is not matched against live traffic.</li>
+          <li>Signing out removes the current browser session token; it does not delete the database account.</li>
         </ul>
       </Modal>
     </div>

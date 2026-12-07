@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Ban, Download, Eye } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { BLOCKED_REQUESTS, RANGE_MAP, getTrafficSeries } from '../data/mock';
+import { RANGE_MAP } from '../data/mock';
+import { useApiResource } from '../lib/useApiResource';
 import { downloadCsv } from '../lib/csv';
 import { formatDateTime, formatNumber } from '../lib/format';
 import {
@@ -17,19 +18,31 @@ import { Modal } from '../components/ui/Overlays';
 import { ThreatAreaChart } from '../components/ui/Viz';
 import { SERIES_COLORS } from '../lib/colors';
 
-const RANGE_DAYS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
-
 export default function Blocked() {
   const { range, pushToast } = useApp();
   const [selected, setSelected] = useState(null);
   const [reviewed, setReviewed] = useState({});
-  const traffic = useMemo(() => getTrafficSeries(range), [range]);
-
-  const rows = useMemo(() => {
-    const days = RANGE_DAYS[range] ?? 30;
-    const cutoff = Date.now() - days * 86400000;
-    return BLOCKED_REQUESTS.filter((row) => new Date(row.timestamp).getTime() >= cutoff);
-  }, [range]);
+  const { data: eventResult, error: eventsError, loading } =
+    useApiResource(`/security/events?range=${range}&action=blocked&limit=500`);
+  const { data: stats, error: statsError } = useApiResource(`/security/stats?range=${range}`);
+  const rows = useMemo(
+    () =>
+      (eventResult?.events ?? []).map((event) => ({
+        ...event,
+        country: event.sourceCountry ?? 'Country not collected',
+        layer: event.layer ?? 'Not recorded',
+      })),
+    [eventResult],
+  );
+  const traffic = useMemo(
+    () =>
+      (stats?.daily_statistics ?? []).map((item) => ({
+        ...item,
+        label: item.date.slice(5),
+        threats: item.attacks,
+      })),
+    [stats],
+  );
 
   const byLayer = useMemo(() => {
     const counts = {};
@@ -51,6 +64,7 @@ export default function Blocked() {
       .sort((a, b) => b.value - a.value)
       .slice(0, 5);
   }, [rows]);
+  const totalBlocked = stats?.total_blocked_requests ?? rows.length;
 
   const columns = [
     {
@@ -115,7 +129,7 @@ export default function Blocked() {
       <PageHeader
         eyebrow="Security monitoring"
         title="Blocked requests"
-        description={`${formatNumber(rows.length)} requests denied in ${RANGE_MAP[range]?.label?.toLowerCase() ?? 'the selected window'} before reaching an application.`}
+        description={`${formatNumber(totalBlocked)} blocked requests stored for ${RANGE_MAP[range]?.label?.toLowerCase() ?? 'the selected window'}. Showing the latest ${formatNumber(rows.length)} records.`}
         actions={
           <Button
             icon={Download}
@@ -123,7 +137,7 @@ export default function Blocked() {
               downloadCsv(
                 `aegis-blocked-requests-${range}`,
                 [
-                  { key: 'id', label: 'Request ID' },
+                  { key: 'id', label: 'Event ID' },
                   { key: 'timestamp', label: 'Blocked at' },
                   { key: 'sourceIp', label: 'Source IP' },
                   { key: 'country', label: 'Country' },
@@ -138,33 +152,38 @@ export default function Blocked() {
               pushToast(`Exported ${rows.length} blocked requests.`);
             }}
           >
-            Export all
+          Export loaded
           </Button>
         }
       />
+
+      {eventsError || statsError ? (
+        <div className="form-banner form-banner--error" role="alert">{eventsError || statsError}</div>
+      ) : null}
+      {loading && !eventResult ? <p className="record-sub" role="status">Loading blocked requests…</p> : null}
 
       <div className="grid grid--3">
         <div className="card">
           <div className="card__body stack stack--sm">
             <p className="section-title">Requests blocked</p>
-            <p style={{ fontSize: 22, fontWeight: 600, color: 'var(--teal)' }}>{formatNumber(rows.length)}</p>
+            <p style={{ fontSize: 22, fontWeight: 600, color: 'var(--teal)' }}>{formatNumber(totalBlocked)}</p>
             <p className="record-sub">Denied by inline protection controls.</p>
           </div>
         </div>
         <div className="card">
           <div className="card__body stack stack--sm">
-            <p className="section-title">Critical signatures</p>
+            <p className="section-title">Critical in loaded events</p>
             <p style={{ fontSize: 22, fontWeight: 600, color: 'var(--red)' }}>
               {rows.filter((row) => row.severity === 'Critical').length}
             </p>
-            <p className="record-sub">Blocks matched to critical WAF signatures.</p>
+            <p className="record-sub">Latest loaded blocked event records.</p>
           </div>
         </div>
         <div className="card">
           <div className="card__body stack stack--sm">
-            <p className="section-title">Primary layer</p>
+            <p className="section-title">Recorded layer</p>
             <p style={{ fontSize: 22, fontWeight: 600 }}>{byLayer[0]?.label ?? '—'}</p>
-            <p className="record-sub">{byLayer[0] ? `${formatNumber(byLayer[0].value)} blocks` : 'No blocks in range'}</p>
+            <p className="record-sub">{byLayer[0] ? `${formatNumber(byLayer[0].value)} loaded records` : 'No blocks in range'}</p>
           </div>
         </div>
       </div>
@@ -178,10 +197,10 @@ export default function Blocked() {
       </ChartCard>
 
       <div className="grid grid--2">
-        <ChartCard title="Blocks by protection layer" subtitle="Where requests were stopped">
+        <ChartCard title="Blocks by protection layer" subtitle="Latest loaded records; source layer is not collected">
           <HBarList items={byLayer.map((item, index) => ({ ...item, tone: index === 0 ? 'red' : 'teal' }))} />
         </ChartCard>
-        <ChartCard title="Top blocking reasons" subtitle="Dominant signatures in range">
+        <ChartCard title="Top blocking reasons" subtitle="Reasons among the latest loaded records">
           <HBarList items={byReason.map((item, index) => ({ ...item, tone: index === 0 ? 'amber' : 'blue' }))} />
         </ChartCard>
       </div>
@@ -202,7 +221,7 @@ export default function Blocked() {
             {
               key: 'layer',
               label: 'Layer',
-              options: ['Edge WAF', 'API gateway', 'Auth service', 'Rate governor'].map((value) => ({
+              options: Array.from(new Set(rows.map((row) => row.layer))).map((value) => ({
                 value,
                 label: value,
               })),
@@ -218,7 +237,7 @@ export default function Blocked() {
             downloadCsv(
               `aegis-blocked-requests-filtered-${range}`,
               [
-                { key: 'id', label: 'Request ID' },
+                { key: 'id', label: 'Event ID' },
                 { key: 'timestamp', label: 'Blocked at' },
                 { key: 'sourceIp', label: 'Source IP' },
                 { key: 'endpoint', label: 'Endpoint' },
@@ -251,8 +270,8 @@ export default function Blocked() {
                 setReviewed((current) => ({ ...current, [selected.id]: !current[selected.id] }));
                 pushToast(
                   reviewed[selected.id]
-                    ? 'Request removed from the review queue.'
-                    : 'Request marked for analyst review.',
+                    ? 'Removed from this session review list.'
+                    : 'Marked for review in this browser session.',
                   'info',
                 );
                 setSelected(null);
@@ -302,8 +321,7 @@ export default function Blocked() {
             <div className="notice">
               <Ban size={15} style={{ flex: '0 0 auto', color: 'var(--teal)' }} />
               <span>
-                The request was denied before reaching the application. Mark it for review to attach it to an
-                analyst's follow-up queue.
+                This blocked record was stored by the backend. Review flags are local to this browser session only.
               </span>
             </div>
           </>

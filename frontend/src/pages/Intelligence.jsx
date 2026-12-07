@@ -71,7 +71,7 @@ export default function Intelligence() {
       <PageHeader
         eyebrow="Intelligence"
         title="Threat intelligence"
-        description="Curated advisories and indicator matches correlated against traffic observed by Aegis."
+        description="Threat intelligence screen with sample advisory and indicator content."
         actions={
           <span className="inline">
             <Badge tone="critical" dot>
@@ -83,6 +83,10 @@ export default function Intelligence() {
           </span>
         }
       />
+
+      <div className="notice" role="note">
+        The advisories, indicators, match counts, and feed coverage below are sample fixtures. No external threat feed or IOC correlation service is connected.
+      </div>
 
       <div className="grid grid--2-1">
         <ChartCard title="Advisory feed" subtitle="Latest intelligence affecting protected surfaces" flush>
@@ -111,15 +115,15 @@ export default function Intelligence() {
         </ChartCard>
 
         <div className="stack">
-          <ChartCard title="Feed coverage" subtitle="Sources reporting into correlation">
+          <ChartCard title="Illustrative feed sources" subtitle="Examples only; no sources are connected">
             <div className="meta-list">
               {[
-                ['Aegis Research', 'Primary adversary tracking'],
-                ['Partner feed', 'Cross-vendor indicator exchange'],
-                ['Vendor advisory', 'Patch and exposure notices'],
-                ['Sandbox', 'Detonated payload artefacts'],
-                ['DNS telemetry', 'Beacon and resolution anomalies'],
-                ['Detection', 'First-party event correlation'],
+                ['Aegis Research', 'Sample source label'],
+                ['Partner feed', 'Sample source label'],
+                ['Vendor advisory', 'Sample source label'],
+                ['Sandbox', 'Sample source label'],
+                ['DNS telemetry', 'Sample source label'],
+                ['Detection', 'Sample source label'],
               ].map(([name, description]) => (
                 <div key={name} className="meta-row">
                   <span>{name}</span>
@@ -154,7 +158,7 @@ export default function Intelligence() {
             </div>
             <div className="notice" style={{ marginTop: 14 }}>
               <Link2 size={15} style={{ flex: '0 0 auto', color: 'var(--teal)' }} />
-              <span>Indicators are correlated on every request at the edge with sub-10ms overhead.</span>
+              <span>Indicator matching and request-level correlation are not implemented.</span>
             </div>
           </ChartCard>
         </div>
@@ -163,7 +167,7 @@ export default function Intelligence() {
       <ChartCard
         flush
         title="Indicators of compromise"
-        subtitle="Correlated and scored against live traffic"
+        subtitle="Sample indicators; not correlated against live traffic"
         actions={<Badge tone="neutral">{IOCS.length} active</Badge>}
       >
         <DataTable
@@ -195,13 +199,14 @@ export default function Intelligence() {
           <>
             <Button onClick={() => setSelected(null)}>Close</Button>
             <Button variant="primary" onClick={() => setSelected(null)}>
-              Acknowledge advisory
+              Acknowledge in this view
             </Button>
           </>
         }
       >
         {selected ? (
           <>
+            <p className="record-sub">Sample advisory; acknowledgment is not persisted.</p>
             <div className="inline">
               <SeverityBadge severity={selected.severity} />
               <Badge tone="neutral">{selected.status}</Badge>

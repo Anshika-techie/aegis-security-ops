@@ -4,21 +4,11 @@ import {
   Activity,
   ArrowUpRight,
   Ban,
-  HeartPulse,
-  Radar,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import {
-  LAST_SYNC,
-  PERFORMANCE_INDICATORS,
-  SECURITY_POSTURE,
-  getAttackSeries,
-  getKpis,
-  getRecentEvents,
-  getSeverityDistribution,
-} from '../data/mock';
+import { useApiResource } from '../lib/useApiResource';
 import { formatNumber, relativeTime } from '../lib/format';
 import {
   Badge,
@@ -29,28 +19,44 @@ import {
   StatCard,
   StatusBadge,
 } from '../components/ui/Primitives';
-import { Ring } from '../components/ui/Charts';
-import { PostureRadar, SeverityDonut, ThreatAreaChart } from '../components/ui/Viz';
+import { SeverityDonut, ThreatAreaChart } from '../components/ui/Viz';
 import { COLORS, SEVERITY_COLORS, SERIES_COLORS } from '../lib/colors';
 
-const KPI_ICONS = { activity: Activity, 'shield-alert': ShieldAlert, ban: Ban, radar: Radar, 'heart-pulse': HeartPulse };
+const KPI_ICONS = { requests: Activity, threats: ShieldAlert, blocked: Ban, active: ShieldAlert, health: ShieldCheck };
 const KPI_TONES = { requests: 'blue', threats: 'red', blocked: 'teal', active: 'amber', health: 'teal' };
 
 export default function Dashboard() {
   const { range, user, reviews, toggleReview, pushToast } = useApp();
   const navigate = useNavigate();
+  const { data: stats, error, loading } = useApiResource(`/security/stats?range=${range}`);
 
-  const kpis = getKpis(range);
-  const series = useMemo(() => getAttackSeries(range), [range]);
-  const recent = useMemo(() => getRecentEvents(6, range), [range]);
+  const kpis = stats
+    ? [
+        { id: 'requests', label: 'Total Requests', value: stats.total_requests_inspected },
+        { id: 'threats', label: 'Threats Detected', value: stats.total_attacks_detected },
+        { id: 'blocked', label: 'Blocked Requests', value: stats.total_blocked_requests },
+        { id: 'active', label: 'Open Incidents', value: stats.total_open_incidents },
+        { id: 'health', label: 'API / Database', value: 'Connected' },
+      ]
+    : [];
+  const series = useMemo(
+    () =>
+      (stats?.daily_statistics ?? []).map((item) => ({
+        label: item.date.slice(5),
+        iso: `${item.date}T00:00:00Z`,
+        blocked: item.blocked,
+        detected: item.attacks,
+      })),
+    [stats],
+  );
+  const recent = stats?.recent_security_events ?? [];
   const severity = useMemo(() => {
-    const distribution = getSeverityDistribution(range);
-    return Object.entries(distribution).map(([label, value]) => ({
+    return Object.entries(stats?.severity_statistics ?? {}).map(([label, value]) => ({
       label,
       value,
       color: SEVERITY_COLORS[label],
     }));
-  }, [range]);
+  }, [stats]);
 
   const totalThreats = severity.reduce((sum, item) => sum + item.value, 0);
   const reviewedCount = Object.values(reviews).filter(Boolean).length;
@@ -60,11 +66,11 @@ export default function Dashboard() {
       <PageHeader
         eyebrow="Workspace overview"
         title={`Good to see you, ${user?.name?.split(' ')[0] ?? 'analyst'}`}
-        description="Live protection posture across edge traffic, API activity and identity telemetry."
+        description="Request and threat metrics recorded by the Aegis security API."
         actions={
           <>
             <span className="inline muted" style={{ fontSize: 11.5 }}>
-              Synced {relativeTime(LAST_SYNC)}
+              {stats ? `Range ${stats.range}` : loading ? 'Loading security data' : 'Security data unavailable'}
             </span>
             <Button icon={ShieldCheck} onClick={() => navigate('/events')}>
               Review events
@@ -73,17 +79,17 @@ export default function Dashboard() {
         }
       />
 
+      {error ? <div className="form-banner form-banner--error" role="alert">{error}</div> : null}
+
       <div className="grid grid--kpis">
         {kpis.map((kpi) => (
           <StatCard
             key={kpi.id}
-            icon={KPI_ICONS[kpi.icon]}
+            icon={KPI_ICONS[kpi.id]}
             tone={KPI_TONES[kpi.id]}
             label={kpi.label}
-            value={kpi.suffix ? kpi.value : formatNumber(kpi.value)}
-            suffix={kpi.suffix}
-            delta={kpi.delta}
-            goodWhen={kpi.goodWhen}
+            value={kpi.id === 'health' ? kpi.value : formatNumber(kpi.value)}
+            footnote={kpi.id === 'health' ? 'Health check succeeded' : 'Selected date range'}
           />
         ))}
       </div>
@@ -91,7 +97,7 @@ export default function Dashboard() {
       <div className="grid grid--2-1">
         <ChartCard
           title="Detections and blocks"
-          subtitle={`Daily volume across the selected window`}
+          subtitle="Daily counts from persisted security events"
           footer={`${formatNumber(totalThreats)} classified threats · ${reviewedCount} marked reviewed in this session`}
         >
           <ThreatAreaChart
@@ -100,19 +106,18 @@ export default function Dashboard() {
             series={[
               { key: 'detected', label: 'Detected', color: SERIES_COLORS.attacks },
               { key: 'blocked', label: 'Blocked', color: SERIES_COLORS.blocked },
-              { key: 'attacks', label: 'Incoming attacks', color: SERIES_COLORS.detected, fillOpacity: 0.06 },
             ]}
           />
         </ChartCard>
 
-        <ChartCard title="Severity distribution">
+        <ChartCard title="Severity distribution" subtitle="Based on recorded detection events">
           <SeverityDonut data={severity} height={190} />
           <div className="stat-line" style={{ marginTop: 10 }}>
             <span className="muted" style={{ fontSize: 12 }}>
-              Critical share
+              Critical events
             </span>
             <strong style={{ color: COLORS.red }}>
-              {Math.round((severity[0].value / totalThreats) * 100)}%
+              {severity.find((item) => item.label === 'Critical')?.value ?? 0}
             </strong>
           </div>
         </ChartCard>
@@ -120,14 +125,8 @@ export default function Dashboard() {
 
       <div className="grid grid--1-2">
         <ChartCard title="Protection posture" subtitle="Control coverage by domain">
-          <PostureRadar data={SECURITY_POSTURE} height={230} />
-          <div className="stat-line" style={{ marginTop: 4 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              Overall posture
-            </span>
-            <strong style={{ color: COLORS.teal }}>
-              {Math.round(SECURITY_POSTURE.reduce((sum, item) => sum + item.score, 0) / SECURITY_POSTURE.length)}%
-            </strong>
+          <div className="notice">
+            Control-coverage telemetry is not currently collected by the backend.
           </div>
         </ChartCard>
 
@@ -148,7 +147,7 @@ export default function Dashboard() {
                     {event.attackName} <span className="mono muted">· {event.id}</span>
                   </p>
                   <p className="list-row__sub">
-                    {event.sourceIp} · {event.sourceCountry} · {relativeTime(event.timestamp)}
+                    {event.sourceIp} · {event.sourceCountry ?? 'Country not collected'} · {relativeTime(event.timestamp)}
                   </p>
                 </div>
                 <SeverityBadge severity={event.severity} />
@@ -171,34 +170,10 @@ export default function Dashboard() {
 
       <ChartCard
         title="Detection performance"
-        subtitle="Model and control effectiveness, trailing 30 days"
-        footer="Metrics are simulated for this demonstration workspace."
+        subtitle="Model and control effectiveness"
+        footer="Performance labels are unavailable until the backend records evaluation outcomes."
       >
-        <div className="grid grid--2">
-          {PERFORMANCE_INDICATORS.map((indicator) => (
-            <div key={indicator.id} className="inline" style={{ gap: 14, alignItems: 'center' }}>
-              <Ring
-                value={indicator.value}
-                label={`${indicator.value}%`}
-                size={68}
-                stroke={5}
-                color={indicator.status === 'healthy' ? COLORS.teal : COLORS.amber}
-              />
-              <div className="stack stack--sm" style={{ gap: 3 }}>
-                <span style={{ fontSize: 12.5 }}>{indicator.label}</span>
-                <p className="record-sub" style={{ margin: 0 }}>
-                  {indicator.note}
-                </p>
-                <Badge
-                  tone={indicator.status === 'healthy' ? 'teal' : 'high'}
-                  className="badge--start"
-                >
-                  {indicator.status === 'healthy' ? 'Healthy' : 'Watch'}
-                </Badge>
-              </div>
-            </div>
-          ))}
-        </div>
+        <div className="notice">No measured detection accuracy or latency data is available yet.</div>
       </ChartCard>
     </>
   );

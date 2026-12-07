@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Ban, CheckCheck, ShieldAlert } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { EVENTS, RANGE_MAP } from '../data/mock';
+import { RANGE_MAP } from '../data/mock';
+import { useApiResource } from '../lib/useApiResource';
 import { downloadCsv } from '../lib/csv';
 import { formatDateTime, formatNumber } from '../lib/format';
 import {
@@ -17,27 +18,23 @@ import {
 import { Drawer, Modal } from '../components/ui/Overlays';
 import DataTable from '../components/ui/DataTable';
 
-const RANGE_DAYS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
-
 export default function Events() {
   const { range, reviews, toggleReview, pushToast } = useApp();
   const location = useLocation();
+  const { data: result, error: loadError, loading } =
+    useApiResource(`/security/events?range=${range}&limit=500`);
   const [selected, setSelected] = useState(null);
   const [streamOpen, setStreamOpen] = useState(false);
   const [stream, setStream] = useState({ live: true, autoBlock: true, criticalAlerts: true });
 
-  const rows = useMemo(() => {
-    const days = RANGE_DAYS[range] ?? 30;
-    const cutoff = Date.now() - days * 86400000;
-    return EVENTS.filter((event) => new Date(event.timestamp).getTime() >= cutoff);
-  }, [range]);
+  const rows = useMemo(() => result?.events ?? [], [result]);
 
   useEffect(() => {
     const id = location.state?.search;
     if (!id) return;
-    const match = EVENTS.find((event) => event.id === id);
+    const match = rows.find((event) => event.id === id);
     if (match) setSelected(match);
-  }, [location.state]);
+  }, [location.state, rows]);
 
   const columns = [
     {
@@ -52,7 +49,7 @@ export default function Events() {
       render: (row) => (
         <div className="cell-stack">
           <span className="mono" style={{ color: 'var(--text)' }}>{row.sourceIp}</span>
-          <span className="record-sub">{row.sourceCountry}</span>
+          <span className="record-sub">{row.sourceCountry ?? 'Country not collected'}</span>
         </div>
       ),
     },
@@ -80,13 +77,14 @@ export default function Events() {
   const critical = rows.filter((event) => event.severity === 'Critical').length;
   const blocked = rows.filter((event) => event.status === 'Blocked').length;
   const open = rows.filter((event) => event.status === 'Detected' || event.status === 'Investigating').length;
+  const total = result?.total ?? rows.length;
 
   return (
     <>
       <PageHeader
         eyebrow="Security monitoring"
         title="Security events"
-        description={`${formatNumber(rows.length)} events in ${RANGE_MAP[range]?.label?.toLowerCase() ?? 'the selected window'} across edge, API and identity layers.`}
+        description={`${formatNumber(total)} persisted security events for ${RANGE_MAP[range]?.label?.toLowerCase() ?? 'the selected window'}. Showing the latest ${formatNumber(rows.length)}.`}
         actions={
           <Button icon={ShieldAlert} onClick={() => setStreamOpen(true)}>
             Stream settings
@@ -94,26 +92,29 @@ export default function Events() {
         }
       />
 
+      {loadError ? <div className="form-banner form-banner--error" role="alert">{loadError}</div> : null}
+      {loading && !result ? <p className="record-sub" role="status">Loading security events…</p> : null}
+
       <div className="grid grid--3">
         <div className="card">
           <div className="card__body stack stack--sm">
-            <p className="section-title">Critical in range</p>
+            <p className="section-title">Critical in loaded events</p>
             <p style={{ fontSize: 22, fontWeight: 600, color: 'var(--red)' }}>{critical}</p>
             <p className="record-sub">Requires triage before the current shift ends.</p>
           </div>
         </div>
         <div className="card">
           <div className="card__body stack stack--sm">
-            <p className="section-title">Open investigations</p>
+            <p className="section-title">Open in loaded events</p>
             <p style={{ fontSize: 22, fontWeight: 600 }}>{open}</p>
             <p className="record-sub">Detected or actively investigated events.</p>
           </div>
         </div>
         <div className="card">
           <div className="card__body stack stack--sm">
-            <p className="section-title">Auto-contained</p>
+            <p className="section-title">Blocked in loaded events</p>
             <p style={{ fontSize: 22, fontWeight: 600, color: 'var(--teal)' }}>{blocked}</p>
-            <p className="record-sub">Blocked at the edge without analyst action.</p>
+            <p className="record-sub">Denied by backend middleware without analyst action.</p>
           </div>
         </div>
       </div>
@@ -144,7 +145,7 @@ export default function Events() {
             {
               key: 'attackName',
               label: 'Attack',
-              options: Array.from(new Set(EVENTS.map((event) => event.attackName))).map((value) => ({
+              options: Array.from(new Set(rows.map((event) => event.attackName))).map((value) => ({
                 value,
                 label: value,
               })),
@@ -169,8 +170,12 @@ export default function Events() {
             );
             pushToast(`Exported ${filtered.length} events to CSV.`);
           }}
-          emptyTitle="No events match those filters"
-          emptyText="Widen the selected range or clear the severity and status filters."
+          emptyTitle={rows.length ? 'No events match those filters' : 'No security events recorded'}
+          emptyText={
+            rows.length
+              ? 'Widen the selected range or clear the severity and status filters.'
+              : 'Events appear here when the API records a detection or temporary login block.'
+          }
         />
       </ChartCard>
 
@@ -178,7 +183,7 @@ export default function Events() {
         open={streamOpen}
         onClose={() => setStreamOpen(false)}
         title="Event stream settings"
-        subtitle="Controls apply to this demonstration session only."
+        subtitle="These controls are local UI preferences and do not change backend inspection."
         footer={
           <>
             <Button onClick={() => setStreamOpen(false)}>Cancel</Button>
@@ -186,7 +191,7 @@ export default function Events() {
               variant="primary"
               onClick={() => {
                 setStreamOpen(false);
-                pushToast('Event stream settings saved for this session.');
+                pushToast('No backend policy was changed; stream controls are local to this screen.', 'info');
               }}
             >
               Save settings
@@ -195,20 +200,20 @@ export default function Events() {
         }
       >
         <Toggle
-          label="Live event ingestion"
-          description="Continue streaming detections into this queue as they are observed."
+          label="Live event updates"
+          description="Live subscriptions are not connected; this page loads events when opened."
           checked={stream.live}
           onChange={(value) => setStream((current) => ({ ...current, live: value }))}
         />
         <Toggle
-          label="Auto-block critical events"
-          description="Deny critical detections at the edge without waiting for analyst review."
+          label="Automatic blocking preference"
+          description="Preference only; current backend enforcement is controlled by middleware configuration."
           checked={stream.autoBlock}
           onChange={(value) => setStream((current) => ({ ...current, autoBlock: value }))}
         />
         <Toggle
-          label="Notify on critical detections"
-          description="Raise an in-app notification whenever a critical event enters the queue."
+          label="Critical event notification preference"
+          description="Notification delivery is not configured for this application."
           checked={stream.criticalAlerts}
           onChange={(value) => setStream((current) => ({ ...current, criticalAlerts: value }))}
         />
@@ -229,7 +234,7 @@ export default function Events() {
               onClick={() => {
                 if (!selected) return;
                 toggleReview(selected.id, !reviews[selected.id]);
-                pushToast(reviews[selected.id] ? 'Event returned to queue.' : 'Event marked reviewed and closed out.');
+                pushToast(reviews[selected.id] ? 'Event returned to this session queue.' : 'Event marked reviewed in this session.');
                 setSelected(null);
               }}
             >

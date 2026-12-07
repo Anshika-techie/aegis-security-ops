@@ -1,15 +1,15 @@
 # Aegis Security Operations
 
-A dark-themed security operations (SOC) front-end for threat detection, monitoring and reporting. Aegis presents live-feeling KPIs, attack telemetry, geolocated threat origins, block logs and audit-ready exports across a responsive analyst workspace.
+A dark-themed security operations (SOC) application with a React/Vite frontend and a Flask/MongoDB API for authentication, request inspection, security events and dashboard statistics.
 
-> **Demo project.** There is no backend. All figures, events and credentials are deterministic mock data generated in the browser. Authentication is client-side only and is **not** a security boundary.
+> Authentication, account roles, dashboard totals, detected attacks, blocked-request records, reports and account preferences use the Flask API. Intelligence-feed content remains illustrative until an external feed is configured.
 
 ---
 
 ## Contents
 
 - [About the app](#about-the-app)
-- [Roles and demo accounts](#roles-and-demo-accounts)
+- [Roles and accounts](#roles-and-accounts)
 - [Feature tour](#feature-tour)
 - [Frontend specifications](#frontend-specifications)
   - [Tech stack](#tech-stack)
@@ -22,6 +22,8 @@ A dark-themed security operations (SOC) front-end for threat detection, monitori
   - [Responsive and accessibility](#responsive-and-accessibility)
 - [Project structure](#project-structure)
 - [Getting started](#getting-started)
+- [Flask backend setup](#flask-backend-setup)
+- [API endpoints](#api-endpoints)
 - [Available scripts](#available-scripts)
 - [Configuration](#configuration)
 - [Known limitations](#known-limitations)
@@ -32,44 +34,37 @@ A dark-themed security operations (SOC) front-end for threat detection, monitori
 
 Aegis models the working surface of a security operations team:
 
-- **Overview** — KPI cards (traffic, threats, blocks, active events, system health), detection/block trends, severity mix, protection posture radar, a recent-event queue with per-session review toggles, and detection performance metrics.
-- **Monitoring** — searchable/paginated tables of security events, detected attacks and blocked requests, each filterable by the global date range.
-- **Intelligence** — curated threat advisories, IOC matches and attack analytics (volume, categorisation, origin geography).
-- **Operations** — reporting catalogue with CSV generation plus workspace settings and account management.
+- **Overview** — request and attack totals, daily attack/block counts, severity mix and recent events from persisted API data.
+- **Monitoring** — searchable/paginated security event, detected attack and blocked-request views.
+- **Intelligence** — sample advisory/IOC fixture page plus API-backed attack analytics; unavailable telemetry is labelled.
+- **Operations** — CSV reports from backend records, persisted account preferences and administrator-only account management.
 
-Every view derives from one central mock dataset, so numbers stay consistent across pages for a given time window.
+The frontend authenticates against the Flask API. MongoDB Atlas is used when configured and reachable; tests use an isolated in-memory MongoDB substitute. A successful local API health check does not establish that a specific Atlas deployment is configured.
 
-## Roles and demo accounts
+## Roles and accounts
 
-Authentication is simulated against seeded accounts and users registered in the browser. Two roles exist:
+Authentication is handled by the Flask API. An administrator and analyst are separate database accounts with role-based access:
 
 | Role | Access |
 | --- | --- |
-| `admin` | Full workspace plus the admin-only **Operations overview** (`/admin`) with elevated views of every monitoring page. |
-| `analyst` | Standard workspace (dashboard, monitoring, intelligence, reports, settings, profile). |
+| `admin` | Organisation monitoring, admin routes, user/role/status management, blocked-IP and audit APIs. |
+| `analyst` | Standard dashboard, monitoring, reports, preferences and profile; cannot access admin-only routes/APIs. |
 
-**Demo credentials** (password for both: `demo1234`):
-
-| Email | Role |
-| --- | --- |
-| `admin@aegis.example` | Administrator |
-| `analyst@aegis.example` | Security analyst |
-
-New registrations are created as `analyst` accounts and persisted in `localStorage`.
+New registrations are assigned the `analyst` role by the backend and passwords are hashed. There are no built-in credentials. An operator can create the first administrator or promote an existing account with `python -m backend.manage_admin`; this command requires interactive confirmation and does not reset an existing password.
 
 ## Feature tour
 
-- **Login / Register** — single-page auth with inline validation and seeded demo accounts.
-- **Dashboard** (`/dashboard`) — greeting, last-sync indicator, KPI grid with directional deltas, threat area chart, severity donut, posture radar, recent events, performance rings, and summary cards.
+- **Login / Register** — backend authentication; new accounts default to analyst.
+- **Dashboard** (`/dashboard`) — persisted request and detection counts, charts and recent security events.
 - **Security events** (`/events`) — sortable, searchable, paginated event log with severity/status badges, detail overlay and CSV export.
-- **Detected attacks** (`/attacks`) — attack-family cards showing volume, severity profile, targeted endpoints, MITRE technique and current mitigation.
+- **Detected attacks** (`/attacks`) — backend event counts, severity profile, most-targeted endpoint and blocked-event totals.
 - **Blocked requests** (`/blocked`) — denied traffic with signature rule, blocking layer, reason and response code.
-- **Threat intelligence** (`/intelligence`) — advisory feed, IOC watchlist and correlated matches.
-- **Attack analytics** (`/analytics`) — traffic vs. blocked series, category breakdown and a geolocated origin world map.
-- **Reports** (`/reports`) — report catalogue with on-demand CSV generation and schedule metadata.
-- **Settings** (`/settings`) — notification routing, detection behaviour and workspace defaults (admin-flavoured labels for admins).
-- **Profile** (`/profile`) — identity, role, department, contact details and editable profile fields.
-- **Admin overview** (`/admin`, admin only) — organisation-wide operations view; analysts are redirected to `/dashboard`.
+- **Threat intelligence** (`/intelligence`) — sample advisories and IOCs, explicitly labelled as fixtures.
+- **Attack analytics** (`/analytics`) — backend traffic, blocked and category counts; unsupported metrics/geography are labelled unavailable.
+- **Reports** (`/reports`) — on-demand CSV exports generated from backend data; email scheduling is not configured.
+- **Settings** (`/settings`) — account preferences persisted through the API; detection toggles are preferences only and do not change runtime policy.
+- **Profile** (`/profile`) — backend identity and editable profile fields; unsupported MFA/session controls are labelled.
+- **Admin overview** (`/admin`, admin only) — organisation-wide operations view and user management; analysts are redirected to `/dashboard`.
 - **Global shell** — collapsible sidebar with mobile scrim; topbar with date-range selector, global search (`/` shortcut) across pages and events, notification tray with unread counts, and an account menu; plus toast feedback.
 
 ## Frontend specifications
@@ -106,25 +101,25 @@ No state library, CSS framework, component library, test runner or linter is inc
 | `/settings` | `Settings` | Authenticated |
 | `/profile` | `Profile` | Authenticated |
 | `/admin` | `AdminOverview` | Authenticated **and** `admin` |
-| `/admin/events`, `/admin/attacks`, `/admin/blocked`, `/admin/intelligence`, `/admin/analytics`, `/admin/reports`, `/admin/settings` | Reuses the standard pages | Authenticated **and** `admin` |
+| `/admin/events`, `/admin/attacks`, `/admin/blocked`, `/admin/intelligence`, `/admin/analytics`, `/admin/reports`, `/admin/settings`, `/admin/users` | Reuses monitoring pages or renders user management | Authenticated **and** `admin` |
 | `*` | `NotFound` | Public |
 
-Authenticated routes render inside `AppLayout` (sidebar + topbar). `ProtectedRoute` redirects unauthenticated visitors to `/` and non-admins away from admin routes. Guards are UX only — there is no server enforcement.
+Authenticated routes render inside `AppLayout` (sidebar + topbar). `ProtectedRoute` redirects unauthenticated visitors to `/` and non-admins away from admin routes. Flask also enforces admin authorization on sensitive endpoints; the frontend guard is not the security boundary.
 
 ### State and persistence
 
 A single React context (`AppContext`) owns app-wide state; pages consume it via `useApp()`.
 
-- Session user, registered users and UI preferences are persisted to `localStorage` under `aegis.session`, `aegis.users` and `aegis.prefs`.
+- The JWT access token is held in browser `sessionStorage`; accounts, roles, profile, and account settings are stored by the backend in MongoDB.
 - Global date range (`24h` · `7d` · `30d` · `90d`, default `30d`) is shared by every page.
 - Also in context: sidebar collapse state, mobile nav state, notification read state, toast queue (max 3, auto-dismiss after 4.2s), and per-session event review flags.
-- Demo accounts are compiled in; registered accounts are appended to the stored user list. Passwords are stored in plain text in `localStorage` (demo only).
+- Sidebar collapse and a few non-account UI preferences remain local to the browser. Account credentials are never stored in frontend local storage.
 
 ### Data layer
 
-`src/data/mock.js` is the single source of truth — a deterministic, seeded dataset (fixed PRNG seeds and a fixed "now"), so charts and tables are stable between reloads.
+`src/data/mock.js` still contains illustrative content for the intelligence feed and non-persisted UI features. Its legacy security-event fixtures are not used by the API-backed dashboard or monitoring pages. Dashboard statistics, events, attacks, blocked requests, report previews, user accounts, profiles and account preferences are loaded from the Flask API and MongoDB.
 
-| Fixture | Size / values |
+| Legacy fixture in `mock.js` | Size / values |
 | --- | --- |
 | Security events | 280 generated records across the full 90-day window |
 | Blocked requests | 190 records |
@@ -166,6 +161,7 @@ Derived selectors scale aggregates per range: `getKpis`, `getAttackSeries`, `get
 
 ```
 .
+├── backend/                   # Flask API, detectors, persistence and tests
 └── frontend/
     ├── index.html              # HTML shell, fonts, meta, theme colour
     ├── vite.config.js          # React plugin, port 5173, host 0.0.0.0
@@ -196,7 +192,61 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173> and sign in with a demo account (or register one).
+Open <http://localhost:5173>, then sign in with an account registered in the backend or created/promoted by an administrator. New registrations receive the analyst role.
+
+## Flask backend setup
+
+Requires Python 3.10+ and MongoDB 6+ (local or hosted).
+
+1. Create a virtual environment and install backend dependencies from the repository root:
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r backend\requirements.txt
+   ```
+
+2. Copy `backend\.env.example` to `backend\.env`, then set independent, randomly generated `SECRET_KEY` and `JWT_SECRET_KEY` values and your MongoDB connection URI. Do not commit `.env`.
+3. Ensure MongoDB is reachable. The application creates the `users`, `security_events`, `security_audit_logs`, `login_attempts`, `blocked_ips`, and `request_metrics` collections and required indexes on startup. MongoDB database users should have only the permissions the service needs.
+4. Start the API from the repository root:
+
+   ```powershell
+   python -m backend.app
+   ```
+
+   The development server listens on `http://127.0.0.1:5000`; `GET /api/health` reports API/database readiness. Use a production WSGI server and HTTPS for deployment.
+5. In another terminal, start the frontend as described above. It connects to `http://127.0.0.1:5000/api` by default; set `VITE_API_BASE_URL` when the API is hosted elsewhere.
+
+`CORS_ORIGINS` is a comma-separated allowlist. Configure trusted proxy networking separately; by default the backend uses the direct peer IP and does not trust forwarded-IP headers. Newly registered users are analysts. Run `python -m backend.manage_admin` interactively to bootstrap the first admin or promote an existing account.
+
+The API health endpoint reports the backend's current database connection state. Do not commit `backend/.env`; its example file contains placeholders only.
+
+### Detection and data handling
+
+The middleware inspects URL paths, query parameters, JSON bodies, and URL-encoded form bodies. It intentionally does not parse arbitrary/binary or multipart uploads. High-confidence SQLi, XSS and traversal matches are rejected with HTTP 403; temporarily blocked IPs receive HTTP 429. SQL injection signatures are detected as suspicious input—the backend uses MongoDB and does not execute SQL. Failed-login attempts are retained for 30 days, security events expire according to `SECURITY_EVENT_RETENTION_DAYS`, and IP blocks expire automatically. Security-event documents contain a reason and request metadata only, never request bodies, passwords, bearer tokens or authorization headers.
+
+### API endpoints
+
+All API responses are JSON. Protected endpoints require `Authorization: Bearer <access_token>`.
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | API and MongoDB health check |
+| `POST` | `/api/auth/register` | Public | Register an analyst (`name`, `email`, `password`) |
+| `POST` | `/api/auth/login` | Public | Authenticate and return a JWT |
+| `GET` | `/api/auth/me` | JWT | Return the authenticated user's public profile |
+| `PATCH` | `/api/auth/me` | JWT | Update permitted profile fields |
+| `GET`, `PUT` | `/api/auth/settings` | JWT | Read or persist account preferences |
+| `GET` | `/api/security/events?range=30d&limit=100` | JWT | Paginated event history with matching total; supported ranges are `24h`, `7d`, `30d`, `90d` |
+| `GET` | `/api/security/events?range=30d&action=blocked` | JWT | Paginated blocked event records |
+| `GET` | `/api/security/stats?range=30d` | JWT | MongoDB-derived inspection, attack, block, severity, daily and attack-family statistics |
+| `GET` | `/api/admin/blocked-ips` | Admin JWT | List active temporary IP blocks |
+| `GET` | `/api/admin/users` | Admin JWT | List accounts without password hashes |
+| `PATCH` | `/api/admin/users/<id>/role` | Admin JWT | Change analyst/admin role with last-admin protections and audit logging |
+| `PATCH` | `/api/admin/users/<id>/status` | Admin JWT | Activate/deactivate accounts with last-admin protections and audit logging |
+| `GET` | `/api/admin/audit-logs` | Admin JWT | List administrative account-change audit records |
+
+Security-event records contain attack type, source IP, endpoint, method, timestamp, reason, severity, action and response status. Registration and login return generic validation/authentication errors; repeated failed login attempts trigger a configurable temporary IP block.
 
 ## Available scripts
 
@@ -213,15 +263,17 @@ There is no `test` or `lint` script configured.
 ## Configuration
 
 - **Dev server** — `vite.config.js` sets `port: 5173` and `host: '0.0.0.0'` (reachable from other devices on the network).
-- **Environment variables** — none are used; there is no API base URL or secret to configure.
+- **Frontend API** — `VITE_API_BASE_URL` optionally overrides the default `http://127.0.0.1:5000/api`.
+- **Backend settings** — see `backend\.env.example` for MongoDB, secret, CORS, JWT and brute-force settings.
 - **Theme** — colours, spacing and typography come from `src/styles/tokens.css`; the browser theme colour is set in `index.html` (`#10151B`).
-- **Demo data** — adjust fixtures and seeds in `src/data/mock.js`; add or change seeded accounts in `src/context/AppContext.jsx` (`DEMO_ACCOUNTS`).
+- **Illustrative data** — threat advisories and IOC entries remain fixtures in `src/data/mock.js`; they are not live intelligence.
 
 ## Known limitations
 
-- **No backend or API.** All data is generated in the browser; nothing is fetched or persisted server-side.
-- **Auth is demonstrative.** Credentials live in `localStorage`, passwords are stored in plain text, and route guards can be bypassed through devtools.
-- **Session-scoped review state.** "Reviewed" flags and notification read state reset on reload (only session/prefs/users persist).
-- **Static time window.** The dataset is anchored to a fixed timestamp at load, so "last sync" and relative times do not advance across a long session.
-- **No tests, linting or type checking** are configured.
-- Scheduling shown in Reports is descriptive only — no jobs run.
+- **Atlas connectivity depends on local configuration.** A valid URI, network access and Atlas IP allowlisting are required. No live Atlas persistence is claimed without a successful health check.
+- **Detection limits.** The backend inspects supported request content and persists event metadata; it does not collect source geolocation, analyst accuracy outcomes, latency, or external IOC matches.
+- **Settings limits.** Preferences are persisted, but notification delivery, MFA, session listing/revocation, and runtime policy configuration are not implemented.
+- **Forgot-password delivery is not implemented.** The login UI directs users to their workspace administrator.
+- **Session-scoped review state.** "Reviewed" flags and notification read state are local to the session and reset on reload.
+- **Frontend test/lint scripts are not configured.** Backend tests run with `python -m pytest backend\tests`.
+- Report scheduling and email delivery are not configured; CSV exports are generated in the browser from fetched API data.

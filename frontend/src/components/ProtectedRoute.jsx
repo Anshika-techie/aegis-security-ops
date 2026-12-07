@@ -1,10 +1,14 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 
-/** Client-side demonstration guard. Not a security boundary. */
+/** Frontend navigation guard; the backend remains authoritative for API access. */
 export default function ProtectedRoute({ children, adminOnly = false }) {
-  const { user } = useApp();
+  const { user, authReady } = useApp();
   const location = useLocation();
+
+  if (!authReady) {
+    return <div className="page-loading" role="status">Checking your session…</div>;
+  }
 
   if (!user) {
     return <Navigate to="/" replace state={{ from: location.pathname }} />;

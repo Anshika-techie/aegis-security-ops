@@ -17,7 +17,7 @@ import { Modal } from '../components/ui/Overlays';
 const REMEMBER_KEY = 'aegis.rememberedEmail';
 
 export default function Login() {
-  const { user, login } = useApp();
+  const { user, authReady, authError, login } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState(() => window.localStorage.getItem(REMEMBER_KEY) ?? '');
@@ -38,6 +38,10 @@ export default function Login() {
     }
   }, [forgotOpen]);
 
+  if (!authReady) {
+    return <div className="auth-shell" role="status">Checking your session…</div>;
+  }
+
   if (user) {
     return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />;
   }
@@ -51,42 +55,22 @@ export default function Login() {
     return Object.keys(next).length === 0;
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setFormError('');
     if (!validate()) return;
 
     setSubmitting(true);
-    window.setTimeout(() => {
-      const result = login(email, password);
-      setSubmitting(false);
-      if (!result.ok) {
-        setFormError(result.message);
-        return;
-      }
-      if (remember) window.localStorage.setItem(REMEMBER_KEY, email.trim());
-      else window.localStorage.removeItem(REMEMBER_KEY);
-      const fallback = result.user.role === 'admin' ? '/admin' : '/dashboard';
-      navigate(location.state?.from ?? fallback, { replace: true });
-    }, 420);
-  }
-
-  function useDemo(demoEmail) {
-    setEmail(demoEmail);
-    setPassword('demo1234');
-    setErrors({});
-    setFormError('');
-    setSubmitting(true);
-    window.setTimeout(() => {
-      const result = login(demoEmail, 'demo1234');
-      setSubmitting(false);
-      if (!result.ok) {
-        setFormError(result.message);
-        return;
-      }
-      const fallback = result.user.role === 'admin' ? '/admin' : '/dashboard';
-      navigate(location.state?.from ?? fallback, { replace: true });
-    }, 240);
+    const result = await login(email, password);
+    setSubmitting(false);
+    if (!result.ok) {
+      setFormError(result.message);
+      return;
+    }
+    if (remember) window.localStorage.setItem(REMEMBER_KEY, email.trim());
+    else window.localStorage.removeItem(REMEMBER_KEY);
+    const fallback = result.user.role === 'admin' ? '/admin' : '/dashboard';
+    navigate(location.state?.from ?? fallback, { replace: true });
   }
 
   return (
@@ -107,21 +91,21 @@ export default function Login() {
             <p className="auth-eyebrow">Unified detection &amp; response</p>
             <h1>Every request watched. Every threat accounted for.</h1>
             <p className="auth-hero__text">
-              Aegis correlates edge traffic, API activity and authentication telemetry into a single
-              operational picture for security teams.
+              Aegis records suspicious API requests and authentication activity in a role-aware
+              workspace for security teams.
             </p>
             <ul className="auth-features">
               <li>
                 <ShieldCheck size={15} aria-hidden="true" />
-                Real-time protection across edge, API and identity layers
+                Request inspection and persisted security events through the Flask API
               </li>
               <li>
                 <ShieldCheck size={15} aria-hidden="true" />
-                Curated threat intelligence with IOC correlation
+                Separate analyst and administrator access
               </li>
               <li>
                 <ShieldCheck size={15} aria-hidden="true" />
-                Audit-ready reporting for security operations
+                Reports and account preferences backed by MongoDB
               </li>
             </ul>
           </div>
@@ -129,10 +113,10 @@ export default function Login() {
           <div className="auth-status">
             <span className="auth-status__dot" aria-hidden="true" />
             <div>
-              <strong>All protection layers operational</strong>
-              <span>Edge WAF · API gateway · Identity · Rate governor</span>
+              <strong>API-backed security workspace</strong>
+              <span>Start the Flask API and configure MongoDB to sign in</span>
             </div>
-            <span className="auth-status__metric">99.98% uptime</span>
+            <span className="auth-status__metric">Role-based</span>
           </div>
         </div>
       </section>
@@ -146,6 +130,11 @@ export default function Login() {
           {formError ? (
             <div className="form-banner form-banner--error" role="alert">
               {formError}
+            </div>
+          ) : null}
+          {authError ? (
+            <div className="form-banner form-banner--error" role="alert">
+              {authError}
             </div>
           ) : null}
 
@@ -211,22 +200,6 @@ export default function Login() {
             </Button>
           </form>
 
-          <div className="demo-box">
-            <div className="demo-box__head">
-              <span>Demo access</span>
-            </div>
-            <div className="demo-box__options">
-              <button type="button" disabled={submitting} onClick={() => useDemo('admin@aegis.example')}>
-                <strong>Administrator</strong>
-                <span>admin@aegis.example</span>
-              </button>
-              <button type="button" disabled={submitting} onClick={() => useDemo('analyst@aegis.example')}>
-                <strong>Security analyst</strong>
-                <span>analyst@aegis.example</span>
-              </button>
-            </div>
-          </div>
-
           <p className="auth-switch">
             Need an account? <Link to="/register">Create one</Link>
           </p>
@@ -237,7 +210,7 @@ export default function Login() {
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
         title="Reset your password"
-        subtitle="Frontend demonstration — no email is actually sent."
+        subtitle="Password recovery is not configured for this installation."
         size="sm"
         footer={
           <>
@@ -257,8 +230,8 @@ export default function Login() {
         {forgotSent ? (
           <div className="form-banner form-banner--success" role="status">
             <Check size={15} aria-hidden="true" />
-            If an account exists for {forgotEmail}, a reset link would be sent. For this demo, sign in with
-            the credentials shown on the login screen.
+            Password recovery is not configured. Contact your workspace administrator for help accessing
+            {` ${forgotEmail}`}.
           </div>
         ) : (
           <>

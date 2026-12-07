@@ -14,6 +14,7 @@ import Analytics from './pages/Analytics';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Profile from './pages/Profile';
+import AdminUsers from './pages/AdminUsers';
 import NotFound from './pages/NotFound';
 
 function AdminGuard() {
@@ -58,6 +59,7 @@ export default function App() {
               <Route path="analytics" element={<Analytics />} />
               <Route path="reports" element={<Reports />} />
               <Route path="settings" element={<Settings />} />
+              <Route path="users" element={<AdminUsers />} />
             </Route>
           </Route>
 

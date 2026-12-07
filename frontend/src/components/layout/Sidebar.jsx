@@ -11,6 +11,7 @@ import {
   Settings,
   Shield,
   Siren,
+  Users,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { initials } from '../../lib/format';
@@ -49,6 +50,7 @@ export default function Sidebar() {
   };
 
   const closeMobile = () => setMobileNavOpen(false);
+  const route = (path) => `${isAdmin ? '/admin' : ''}${path}`;
 
   return (
     <>
@@ -95,21 +97,22 @@ export default function Sidebar() {
 
           <div className="nav-group">
             <p className="nav-group__label">Security monitoring</p>
-            <NavItem to="/events" label="Security events" icon={Siren} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
-            <NavItem to="/attacks" label="Detected attacks" icon={Crosshair} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
-            <NavItem to="/blocked" label="Blocked requests" icon={Ban} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/events')} label="Security events" icon={Siren} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/attacks')} label="Detected attacks" icon={Crosshair} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/blocked')} label="Blocked requests" icon={Ban} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
           </div>
 
           <div className="nav-group">
             <p className="nav-group__label">Intelligence</p>
-            <NavItem to="/intelligence" label="Threat intelligence" icon={Globe2} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
-            <NavItem to="/analytics" label="Attack analytics" icon={BarChart3} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/intelligence')} label="Threat intelligence" icon={Globe2} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/analytics')} label="Attack analytics" icon={BarChart3} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
           </div>
 
           <div className="nav-group">
             <p className="nav-group__label">Operations</p>
-            <NavItem to="/reports" label="Reports" icon={FileText} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
-            <NavItem to="/settings" label="Settings" icon={Settings} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/reports')} label="Reports" icon={FileText} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            <NavItem to={route('/settings')} label="Settings" icon={Settings} collapsed={sidebarCollapsed} onNavigate={closeMobile} />
+            {isAdmin ? <NavItem to="/admin/users" label="User management" icon={Users} collapsed={sidebarCollapsed} onNavigate={closeMobile} /> : null}
           </div>
         </nav>
 

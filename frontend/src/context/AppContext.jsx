@@ -1,36 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { NOTIFICATIONS } from '../data/mock';
+import { apiRequest, clearAccessToken, getAccessToken, setAccessToken } from '../lib/api';
 
-const SESSION_KEY = 'aegis.session';
-const USERS_KEY = 'aegis.users';
 const PREFS_KEY = 'aegis.prefs';
-
-const DEMO_ACCOUNTS = [
-  {
-    id: 'u-admin',
-    name: 'Avery Lane',
-    email: 'admin@aegis.example',
-    password: 'demo1234',
-    role: 'admin',
-    title: 'Security Operations Lead',
-    department: 'Security Operations',
-    location: 'London, United Kingdom',
-    phone: '+44 20 7946 0132',
-    joined: '2023-02-14',
-  },
-  {
-    id: 'u-analyst',
-    name: 'Mara Okafor',
-    email: 'analyst@aegis.example',
-    password: 'demo1234',
-    role: 'analyst',
-    title: 'Threat Analyst',
-    department: 'Security Operations',
-    location: 'Manchester, United Kingdom',
-    phone: '+44 161 496 0188',
-    joined: '2024-06-03',
-  },
-];
 
 const AppContext = createContext(null);
 
@@ -52,7 +24,9 @@ function writeJson(key, value) {
 }
 
 export function AppProvider({ children }) {
-  const [user, setUser] = useState(() => readJson(SESSION_KEY, null));
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [range, setRange] = useState('30d');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => readJson(PREFS_KEY, {}).sidebarCollapsed ?? false,
@@ -68,9 +42,37 @@ export function AppProvider({ children }) {
   }, [sidebarCollapsed]);
 
   useEffect(() => {
-    if (user) writeJson(SESSION_KEY, user);
-    else window.localStorage.removeItem(SESSION_KEY);
-  }, [user]);
+    let active = true;
+    const restoreSession = async () => {
+      if (!getAccessToken()) {
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const result = await apiRequest('/auth/me');
+        if (active) {
+          setUser(result.user);
+          setAuthError('');
+        }
+      } catch (error) {
+        if (active && error.status === 401) clearAccessToken();
+        else if (active) setAuthError(error.message);
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    };
+    const handleExpiredSession = () => {
+      clearAccessToken();
+      setUser(null);
+      setAuthError('Your session has expired. Please sign in again.');
+    };
+    window.addEventListener('aegis:auth-expired', handleExpiredSession);
+    restoreSession();
+    return () => {
+      active = false;
+      window.removeEventListener('aegis:auth-expired', handleExpiredSession);
+    };
+  }, []);
 
   const dismissToast = useCallback((id) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
@@ -86,72 +88,80 @@ export function AppProvider({ children }) {
     [dismissToast],
   );
 
-  const login = useCallback((email, password) => {
-    const normalized = email.trim().toLowerCase();
-    const stored = readJson(USERS_KEY, []);
-    const match = [...DEMO_ACCOUNTS, ...stored].find(
-      (account) => account.email.toLowerCase() === normalized,
-    );
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    apiRequest('/auth/settings')
+      .then((result) => {
+        const savedRange = result.settings?.defaults?.range;
+        if (active && ['24h', '7d', '30d', '90d'].includes(savedRange)) {
+          setRange(savedRange);
+        }
+      })
+      .catch((error) => {
+        if (active) pushToast(`Unable to load saved preferences: ${error.message}`, 'error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, pushToast]);
 
-    if (!match) {
-      return { ok: false, message: 'No account found for that email address.' };
-    }
-    if (match.password !== password) {
-      return { ok: false, message: 'Incorrect password. Try demo1234 for the demo accounts.' };
-    }
+  useEffect(() => {
+    const handleBlockedRequest = (event) => {
+      const attackType = event.detail?.attackType?.replaceAll('_', ' ') ?? 'suspicious input';
+      pushToast(`Request blocked: ${attackType} detected.`, 'error');
+    };
+    window.addEventListener('aegis:request-blocked', handleBlockedRequest);
+    return () => window.removeEventListener('aegis:request-blocked', handleBlockedRequest);
+  }, [pushToast]);
 
-    const { password: _omit, ...safeUser } = match;
-    setUser(safeUser);
-    return { ok: true, user: safeUser };
+  const login = useCallback(async (email, password) => {
+    try {
+      const result = await apiRequest('/auth/login', {
+        method: 'POST',
+        authenticated: false,
+        body: { email, password },
+      });
+      setAccessToken(result.access_token);
+      setUser(result.user);
+      setAuthError('');
+      return { ok: true, user: result.user };
+    } catch (error) {
+      return { ok: false, message: error.message, attackType: error.attackType };
+    }
   }, []);
 
-  const register = useCallback(({ name, email, password }) => {
-    const normalized = email.trim().toLowerCase();
-    const stored = readJson(USERS_KEY, []);
-    const exists = [...DEMO_ACCOUNTS, ...stored].some(
-      (account) => account.email.toLowerCase() === normalized,
-    );
-
-    if (exists) {
-      return { ok: false, message: 'An account with this email already exists. Sign in instead.' };
+  const register = useCallback(async ({ name, email, password }) => {
+    try {
+      const result = await apiRequest('/auth/register', {
+        method: 'POST',
+        authenticated: false,
+        body: { name, email, password },
+      });
+      setAccessToken(result.access_token);
+      setUser(result.user);
+      setAuthError('');
+      return { ok: true, user: result.user };
+    } catch (error) {
+      return { ok: false, message: error.message, attackType: error.attackType };
     }
-
-    const account = {
-      id: `u-${Date.now()}`,
-      name: name.trim(),
-      email: normalized,
-      password,
-      role: 'analyst',
-      title: 'Security Analyst',
-      department: 'Security Operations',
-      location: 'United Kingdom',
-      phone: '',
-      joined: new Date().toISOString().slice(0, 10),
-    };
-
-    writeJson(USERS_KEY, [...stored, account]);
-    const { password: _omit, ...safeUser } = account;
-    setUser(safeUser);
-    return { ok: true, user: safeUser };
   }, []);
 
   const logout = useCallback(() => {
+    clearAccessToken();
     setUser(null);
+    setAuthError('');
     setMobileNavOpen(false);
   }, []);
 
-  const updateUser = useCallback((patch) => {
-    setUser((current) => {
-      if (!current) return current;
-      const next = { ...current, ...patch };
-      const stored = readJson(USERS_KEY, []);
-      const index = stored.findIndex((account) => account.id === current.id);
-      if (index >= 0) {
-        stored[index] = { ...stored[index], ...patch };
-        writeJson(USERS_KEY, stored);
-      }
-      return next;
-    });
+  const updateUser = useCallback(async (patch) => {
+    try {
+      const result = await apiRequest('/auth/me', { method: 'PATCH', body: patch });
+      setUser(result.user);
+      return { ok: true, user: result.user };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
   }, []);
 
   const markNotificationRead = useCallback((id) => {
@@ -171,6 +181,8 @@ export function AppProvider({ children }) {
   const value = useMemo(
     () => ({
       user,
+      authReady,
+      authError,
       isAdmin: user?.role === 'admin',
       range,
       setRange,
@@ -194,6 +206,8 @@ export function AppProvider({ children }) {
     }),
     [
       user,
+      authReady,
+      authError,
       range,
       sidebarCollapsed,
       mobileNavOpen,
