@@ -70,7 +70,7 @@ export default function Register() {
       setFormError(result.message);
       return;
     }
-    navigate('/dashboard', { replace: true });
+    navigate(result.user.role === 'admin' ? '/admin' : '/dashboard', { replace: true });
   }
 
   return (

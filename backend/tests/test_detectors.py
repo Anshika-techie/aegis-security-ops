@@ -2,7 +2,7 @@ import mongomock
 import pytest
 
 from backend.app import create_app
-from backend.security import path_traversal, sql_injection, xss_detector
+from backend.security import command_injection, path_traversal, sql_injection, xss_detector
 
 
 @pytest.fixture
@@ -69,6 +69,18 @@ def test_path_traversal_detector_allows_normal_paths():
 
 
 @pytest.mark.parametrize(
+    "payload",
+    ["; whoami", "file.txt%3B%20cat%20/etc/passwd", "$(curl example.invalid)", "`id`"],
+)
+def test_command_injection_detector(payload):
+    assert command_injection.detect(payload)
+
+
+def test_command_injection_detector_allows_normal_text():
+    assert command_injection.detect("Run the security command center dashboard") is None
+
+
+@pytest.mark.parametrize(
     ("query", "attack_type"),
     [
         ("q=%27%20OR%201%3D1%20--", "sql_injection"),
@@ -98,6 +110,40 @@ def test_middleware_allows_legitimate_json_input(client):
     )
     assert response.status_code == 201
     assert app.extensions["mongo_db"].security_events.count_documents({}) == 0
+
+
+def test_command_injection_detection_obeys_persisted_rule_switch(client):
+    test_client, app = client
+    response = test_client.get("/api/security/events?q=%3B%20whoami")
+    assert response.status_code == 403
+    assert app.extensions["mongo_db"].security_events.count_documents(
+        {"attack_type": "command_injection"}
+    ) == 1
+
+    app.extensions["mongo_db"].detection_rules.update_one(
+        {"rule_id": "command_injection"},
+        {"$set": {"enabled": False}},
+    )
+    allowed = test_client.get("/api/security/events?q=%3B%20whoami")
+    assert allowed.status_code == 401
+    assert app.extensions["mongo_db"].security_events.count_documents(
+        {"attack_type": "command_injection"}
+    ) == 1
+
+
+def test_abnormal_request_rate_rule_threshold_blocks_and_deduplicates_event(client):
+    test_client, app = client
+    app.extensions["mongo_db"].detection_rules.update_one(
+        {"rule_id": "abnormal_request_rate"},
+        {"$set": {"enabled": True, "threshold": 2, "window_seconds": 60}},
+    )
+    assert test_client.get("/api/auth/me").status_code == 401
+    assert test_client.get("/api/auth/me").status_code == 401
+    assert test_client.get("/api/auth/me").status_code == 429
+    assert test_client.get("/api/auth/me").status_code == 429
+    assert app.extensions["mongo_db"].security_events.count_documents(
+        {"attack_type": "abnormal_request_rate"}
+    ) == 1
 
 
 def test_non_json_body_is_not_scanned_as_markup(client):

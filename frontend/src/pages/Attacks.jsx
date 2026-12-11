@@ -13,10 +13,12 @@ const ATTACK_LABELS = {
   xss: { name: 'Cross-Site Scripting', short: 'XSS', mitre: 'T1059.007' },
   brute_force: { name: 'Brute Force', short: 'Brute force', mitre: 'T1110' },
   path_traversal: { name: 'Path Traversal', short: 'Traversal', mitre: 'T1083' },
+  abnormal_request_rate: { name: 'Abnormal Request Rate', short: 'Rate anomaly', mitre: 'T1498' },
+  command_injection: { name: 'Command Injection', short: 'Command injection', mitre: 'T1059' },
 };
 
 export default function Attacks() {
-  const { range } = useApp();
+  const { range, isAdmin } = useApp();
   const { data: stats, error, loading } = useApiResource(`/security/stats?range=${range}`);
   const attacks = useMemo(
     () =>
@@ -125,9 +127,9 @@ export default function Attacks() {
   return (
     <>
       <PageHeader
-        eyebrow="Security monitoring"
+        eyebrow={isAdmin ? 'Administrator · Security operations' : 'Security monitoring'}
         title="Detected attacks"
-        description="Attack categories and counts derived from persisted security events."
+        description={`${isAdmin ? 'Organisation-wide ' : ''}attack categories and counts derived from persisted security events.`}
         actions={
           <span className="inline">
             <Badge tone="critical" dot>

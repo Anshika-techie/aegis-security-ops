@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { NOTIFICATIONS } from '../data/mock';
 import { apiRequest, clearAccessToken, getAccessToken, setAccessToken } from '../lib/api';
 
 const PREFS_KEY = 'aegis.prefs';
@@ -32,7 +31,7 @@ export function AppProvider({ children }) {
     () => readJson(PREFS_KEY, {}).sidebarCollapsed ?? false,
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [notifications, setNotifications] = useState(NOTIFICATIONS);
+  const [notifications, setNotifications] = useState([]);
   const [toasts, setToasts] = useState([]);
   const [reviews, setReviews] = useState({});
   const toastId = useRef(0);
@@ -87,6 +86,35 @@ export function AppProvider({ children }) {
     },
     [dismissToast],
   );
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setNotifications([]);
+      return () => { active = false; };
+    }
+    apiRequest('/security/events?limit=5')
+      .then((result) => {
+        if (!active) return;
+        const prefix = user.role === 'admin' ? '/admin' : '';
+        setNotifications((current) => {
+          const readIds = new Set(current.filter((item) => item.read).map((item) => item.id));
+          return (result.events ?? []).map((event) => ({
+            id: event.id,
+            title: event.attackName,
+            body: `${event.sourceIp} · ${event.endpoint} · ${event.status}`,
+            severity: event.severity,
+            time: event.timestamp,
+            to: `${prefix}/events`,
+            read: readIds.has(event.id),
+          }));
+        });
+      })
+      .catch((error) => {
+        if (active) pushToast(`Unable to load security notifications: ${error.message}`, 'error');
+      });
+    return () => { active = false; };
+  }, [user?.id, user?.role, pushToast]);
 
   useEffect(() => {
     if (!user?.id) return;

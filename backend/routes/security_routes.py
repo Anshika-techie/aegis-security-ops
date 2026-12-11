@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, request
@@ -8,7 +9,14 @@ from backend.security.authorization import authenticated_user_required
 
 security_bp = Blueprint("security", __name__, url_prefix="/api/security")
 _RANGE_DAYS = {"24h": 1, "7d": 7, "30d": 30, "90d": 90}
-_ATTACK_TYPES = ("sql_injection", "xss", "brute_force", "path_traversal")
+_ATTACK_TYPES = (
+    "sql_injection",
+    "xss",
+    "brute_force",
+    "path_traversal",
+    "abnormal_request_rate",
+    "command_injection",
+)
 
 
 @security_bp.get("/events")
@@ -34,6 +42,16 @@ def events():
         query["timestamp"] = {
             "$gte": datetime.now(timezone.utc) - timedelta(days=_RANGE_DAYS[range_id])
         }
+    search = request.args.get("q", "").strip()
+    if search:
+        escaped = re.escape(search[:100])
+        query["$or"] = [
+            {"attack_type": {"$regex": escaped, "$options": "i"}},
+            {"source_ip": {"$regex": escaped, "$options": "i"}},
+            {"endpoint": {"$regex": escaped, "$options": "i"}},
+            {"reason": {"$regex": escaped, "$options": "i"}},
+            {"request_id": {"$regex": escaped, "$options": "i"}},
+        ]
     cursor = (
         db.security_events.find(query)
         .sort("timestamp", -1)

@@ -115,7 +115,7 @@ export default function Profile() {
             icon={LogOut}
             onClick={() => {
               logout();
-              navigate('/login', { replace: true });
+              navigate('/', { replace: true });
             }}
           >
             Sign out

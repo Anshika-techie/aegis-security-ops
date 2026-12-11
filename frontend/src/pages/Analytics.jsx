@@ -12,10 +12,12 @@ const ATTACK_LABELS = {
   xss: 'Cross-Site Scripting',
   brute_force: 'Brute Force',
   path_traversal: 'Path Traversal',
+  abnormal_request_rate: 'Abnormal Request Rate',
+  command_injection: 'Command Injection',
 };
 
 export default function Analytics() {
-  const { range } = useApp();
+  const { range, isAdmin } = useApp();
   const { data: stats, error, loading } = useApiResource(`/security/stats?range=${range}`);
 
   const traffic = useMemo(
@@ -61,9 +63,9 @@ export default function Analytics() {
   return (
     <>
       <PageHeader
-        eyebrow="Intelligence"
+        eyebrow={isAdmin ? 'Administrator · Analytics' : 'Intelligence'}
         title="Attack analytics"
-        description="Request totals and detection breakdowns calculated from persisted API records."
+        description={`${isAdmin ? 'Organisation-wide ' : ''}request totals and detection breakdowns calculated from persisted API records.`}
         actions={
           <span className="inline">
             <Badge tone="blue" dot>Block rate {blockRate.toFixed(2)}%</Badge>

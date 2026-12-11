@@ -19,7 +19,7 @@ import { Drawer, Modal } from '../components/ui/Overlays';
 import DataTable from '../components/ui/DataTable';
 
 export default function Events() {
-  const { range, reviews, toggleReview, pushToast } = useApp();
+  const { range, reviews, toggleReview, pushToast, isAdmin } = useApp();
   const location = useLocation();
   const { data: result, error: loadError, loading } =
     useApiResource(`/security/events?range=${range}&limit=500`);
@@ -82,9 +82,9 @@ export default function Events() {
   return (
     <>
       <PageHeader
-        eyebrow="Security monitoring"
+        eyebrow={isAdmin ? 'Administrator · Security operations' : 'Security monitoring'}
         title="Security events"
-        description={`${formatNumber(total)} persisted security events for ${RANGE_MAP[range]?.label?.toLowerCase() ?? 'the selected window'}. Showing the latest ${formatNumber(rows.length)}.`}
+        description={`${isAdmin ? 'Organisation-wide review of ' : ''}${formatNumber(total)} persisted security events for ${RANGE_MAP[range]?.label?.toLowerCase() ?? 'the selected window'}. Showing the latest ${formatNumber(rows.length)}.`}
         actions={
           <Button icon={ShieldAlert} onClick={() => setStreamOpen(true)}>
             Stream settings

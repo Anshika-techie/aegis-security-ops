@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -36,6 +37,8 @@ def blocked_ips():
                 "reason": block["reason"],
                 "createdAt": block["created_at"].isoformat(),
                 "expiresAt": block["expires_at"].isoformat(),
+                "blockType": block.get("block_type", "automatic"),
+                "blockedBy": block.get("blocked_by"),
             }
             for block in blocks
         ]
@@ -51,8 +54,26 @@ def users():
         return error
     limit, offset = pagination
     collection = current_app.extensions["mongo_db"].users
+    query = {}
+    search = request.args.get("q", "").strip()
+    if search:
+        escaped = re.escape(search[:100])
+        query["$or"] = [
+            {"name": {"$regex": escaped, "$options": "i"}},
+            {"email": {"$regex": escaped, "$options": "i"}},
+        ]
+    role = request.args.get("role")
+    if role:
+        if role not in {"admin", "analyst"}:
+            return jsonify(error="role must be admin or analyst."), 400
+        query["role"] = role
+    active = request.args.get("active")
+    if active:
+        if active not in {"true", "false"}:
+            return jsonify(error="active must be true or false."), 400
+        query["is_active"] = {"$ne": False} if active == "true" else False
     accounts = (
-        collection.find({}, {"password_hash": 0})
+        collection.find(query, {"password_hash": 0})
         .sort("created_at", -1)
         .skip(offset)
         .limit(limit)
@@ -61,7 +82,7 @@ def users():
         users=[public_user(account) for account in accounts],
         limit=limit,
         offset=offset,
-        total=collection.count_documents({}),
+        total=collection.count_documents(query),
         active_count=collection.count_documents({"is_active": {"$ne": False}}),
     )
 

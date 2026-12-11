@@ -45,6 +45,9 @@ def serialize_event(event):
             "xss": "Cross-Site Scripting",
             "brute_force": "Brute Force",
             "path_traversal": "Path Traversal",
+            "abnormal_request_rate": "Abnormal Request Rate",
+            "command_injection": "Command Injection",
+            "ip_block": "Blocked IP",
         }.get(event["attack_type"], event["attack_type"].replace("_", " ").title()),
         "sourceIp": event["source_ip"],
         "endpoint": event["endpoint"],
@@ -67,6 +70,7 @@ def serialize_event(event):
             "xss": "T1059.007",
             "brute_force": "T1110",
             "path_traversal": "T1083",
+            "command_injection": "T1059",
         }.get(event["attack_type"], "N/A"),
         "userAgent": "Not retained",
     }

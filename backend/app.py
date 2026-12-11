@@ -13,14 +13,22 @@ load_dotenv(Path(__file__).with_name(".env"))
 
 from backend.config import Config
 from backend.routes.admin_routes import admin_bp
+from backend.routes.admin_management_routes import admin_management_bp
 from backend.routes.auth_routes import auth_bp
 from backend.routes.security_routes import security_bp
+from backend.routes.intelligence_routes import intelligence_bp
+from backend.routes.report_routes import report_bp
+from backend.security.detection_rules import seed_detection_rules
 from backend.security.security_middleware import install_security_middleware
 from backend.utils.logger import configure_logging, log_mongodb_failure
 
 
 def create_indexes(db, retention_days):
     db.users.create_index("email", unique=True)
+    role_migration = db.users.update_many(
+        {"role": {"$exists": False}},
+        {"$set": {"role": "analyst"}},
+    )
 
     db.login_attempts.create_index(
         "expires_at",
@@ -58,6 +66,10 @@ def create_indexes(db, retention_days):
 
     db.security_audit_logs.create_index([("timestamp", -1)])
     db.security_audit_logs.create_index([("target_user_id", 1), ("timestamp", -1)])
+    return role_migration.modified_count
+    db.threat_intelligence.create_index([("active", 1), ("updated_at", -1)])
+    db.reports.create_index([("created_by", 1), ("created_at", -1)])
+    db.request_rate_windows.create_index("expires_at", expireAfterSeconds=0)
 
 
 def create_app(test_config=None):
@@ -86,6 +98,7 @@ def create_app(test_config=None):
     mongo_uri = app.config.get("MONGO_URI")
 
     client = app.config.get("MONGO_CLIENT")
+    created_client = client is None
 
     # MongoDB Connection
     if client is None:
@@ -98,6 +111,7 @@ def create_app(test_config=None):
         try:
             client = MongoClient(
                 mongo_uri,
+                tls=True,
                 tlsCAFile=certifi.where(),
                 serverSelectionTimeoutMS=15000,
                 connectTimeoutMS=20000,
@@ -140,6 +154,9 @@ def create_app(test_config=None):
                 mongo_uri
             )
 
+            if created_client:
+                client.close()
+
             raise RuntimeError(
                 f"MongoDB ping failed ({type(error).__name__})."
             ) from error
@@ -147,9 +164,18 @@ def create_app(test_config=None):
     # Database Index Initialization
     try:
 
-        create_indexes(
+        migrated_role_count = create_indexes(
             db,
             app.config["SECURITY_EVENT_RETENTION_DAYS"]
+        )
+        if migrated_role_count:
+            app.logger.info(
+                "Assigned the analyst role to %s existing user(s) without a role.",
+                migrated_role_count,
+            )
+        seed_detection_rules(
+            db.detection_rules,
+            app.config["LOGIN_MAX_FAILED_ATTEMPTS"],
         )
 
         app.logger.info("MongoDB indexes initialized successfully.")
@@ -162,6 +188,9 @@ def create_app(test_config=None):
             error,
             mongo_uri
         )
+
+        if created_client:
+            client.close()
 
         raise RuntimeError(
             f"MongoDB collection/index initialization failed ({type(error).__name__})."
@@ -264,6 +293,9 @@ def create_app(test_config=None):
     app.register_blueprint(auth_bp)
     app.register_blueprint(security_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(admin_management_bp)
+    app.register_blueprint(intelligence_bp)
+    app.register_blueprint(report_bp)
 
     # Install Security Middleware
     install_security_middleware(app)
@@ -277,6 +309,6 @@ if __name__ == "__main__":
 
     application.run(
         host="127.0.0.1",
-        port=5000,
+        port=5001,
         debug=False
     )

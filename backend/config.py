@@ -8,7 +8,7 @@ class Config:
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(
         minutes=int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "30"))
     )
-    MONGO_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/aegis_security_ops")
+    MONGO_URI = os.getenv("MONGODB_URI")
     MONGO_DB_NAME = os.getenv("MONGODB_DB", "aegis_security_ops")
     CORS_ORIGINS = [
         origin.strip()

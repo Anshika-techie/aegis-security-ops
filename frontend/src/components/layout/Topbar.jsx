@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -16,7 +16,8 @@ import {
 import { useApp } from '../../context/AppContext';
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '../ui/Overlays';
 import { IconButton } from '../ui/Primitives';
-import { EVENTS, RANGES } from '../../data/mock';
+import { RANGES } from '../../data/mock';
+import { apiRequest } from '../../lib/api';
 import { initials, relativeTime } from '../../lib/format';
 import { useClickOutside, useDebounced } from '../../lib/hooks';
 
@@ -37,7 +38,11 @@ const PAGE_TITLES = {
   '/admin/intelligence': 'Threat intelligence',
   '/admin/analytics': 'Attack analytics',
   '/admin/reports': 'Reports',
-  '/admin/settings': 'Settings',
+  '/admin/settings': 'System settings',
+  '/admin/profile': 'Profile & account',
+  '/admin/users': 'User management',
+  '/admin/rules': 'Detection rules',
+  '/admin/audit-logs': 'Audit logs',
 };
 
 const QUICK_PAGES = [
@@ -50,25 +55,48 @@ const QUICK_PAGES = [
 ];
 
 function GlobalSearch() {
+  const { isAdmin } = useApp();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [events, setEvents] = useState([]);
+  const [eventSearchError, setEventSearchError] = useState('');
   const navigate = useNavigate();
   const debounced = useDebounced(query.trim().toLowerCase(), 140);
   const wrapRef = useClickOutside(() => setOpen(false), open);
   const inputRef = useRef(null);
+  const quickPages = useMemo(
+    () => QUICK_PAGES.map((page) => ({ ...page, to: isAdmin ? `/admin${page.to}` : page.to })),
+    [isAdmin],
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (!debounced) {
+      setEvents([]);
+      setEventSearchError('');
+      return () => { active = false; };
+    }
+    setEventSearchError('');
+    apiRequest(`/security/events?q=${encodeURIComponent(debounced)}&limit=5`)
+      .then((result) => {
+        if (active) setEvents(result.events ?? []);
+      })
+      .catch((error) => {
+        if (active) {
+          setEvents([]);
+          setEventSearchError(error.message);
+        }
+      });
+    return () => { active = false; };
+  }, [debounced]);
 
   const results = useMemo(() => {
     if (!debounced) return { pages: [], events: [] };
     return {
-      pages: QUICK_PAGES.filter((page) => page.label.toLowerCase().includes(debounced)),
-      events: EVENTS.filter((event) =>
-        [event.id, event.sourceIp, event.attackName, event.sourceCountry, event.endpoint]
-          .join(' ')
-          .toLowerCase()
-          .includes(debounced),
-      ).slice(0, 5),
+      pages: quickPages.filter((page) => page.label.toLowerCase().includes(debounced)),
+      events,
     };
-  }, [debounced]);
+  }, [debounced, events, quickPages]);
 
   const total = results.pages.length + results.events.length;
 
@@ -96,7 +124,7 @@ function GlobalSearch() {
         onKeyDown={(event) => {
           if (event.key === 'Escape') setOpen(false);
           if (event.key === 'Enter' && results.events[0]) {
-            goTo('/events', { search: results.events[0].id });
+            goTo(isAdmin ? '/admin/events' : '/events', { search: results.events[0].id });
           }
         }}
       />
@@ -104,7 +132,9 @@ function GlobalSearch() {
       {open && debounced ? (
         <div className="search-results">
           {total === 0 ? (
-            <p className="search-results__empty">No matches for “{debounced}”.</p>
+            <p className="search-results__empty" role={eventSearchError ? 'alert' : undefined}>
+              {eventSearchError ? `Unable to search security events: ${eventSearchError}` : `No matches for “${debounced}”.`}
+            </p>
           ) : (
             <>
               {results.pages.length ? (
@@ -132,7 +162,7 @@ function GlobalSearch() {
                       key={event.id}
                       type="button"
                       className="search-result"
-                      onClick={() => goTo('/events', { search: event.id })}
+                      onClick={() => goTo(isAdmin ? '/admin/events' : '/events', { search: event.id })}
                     >
                       <span className="search-result__icon">
                         <Search size={13} />
@@ -185,7 +215,8 @@ export default function Topbar() {
     markNotificationRead(item.id);
     setNotifOpen(false);
     let to = item.to;
-    if (!isAdmin && to.startsWith('/admin')) to = to.replace('/admin', '') || '/admin';
+    if (isAdmin && !to.startsWith('/admin')) to = `/admin${to}`;
+    if (!isAdmin && to.startsWith('/admin')) to = to.replace('/admin', '') || '/dashboard';
     navigate(to);
   };
 
@@ -301,13 +332,13 @@ export default function Topbar() {
             </div>
             <DropdownSeparator />
             <DropdownLabel>Account</DropdownLabel>
-            <DropdownItem icon={User} onClick={() => { setProfileOpen(false); navigate('/profile'); }}>
+            <DropdownItem icon={User} onClick={() => { setProfileOpen(false); navigate(isAdmin ? '/admin/profile' : '/profile'); }}>
               Profile & account
             </DropdownItem>
-            <DropdownItem icon={Settings} onClick={() => { setProfileOpen(false); navigate('/settings'); }}>
-              Preferences
+            <DropdownItem icon={Settings} onClick={() => { setProfileOpen(false); navigate(isAdmin ? '/admin/settings' : '/settings'); }}>
+              {isAdmin ? 'System settings' : 'Preferences'}
             </DropdownItem>
-            <DropdownItem icon={ShieldCheck} onClick={() => { setProfileOpen(false); navigate('/dashboard'); }}>
+            <DropdownItem icon={ShieldCheck} onClick={() => { setProfileOpen(false); navigate(isAdmin ? '/admin' : '/dashboard'); }}>
               Security overview
             </DropdownItem>
             <DropdownSeparator />

@@ -5,7 +5,11 @@ import pytest
 
 from backend.app import create_app
 from backend.manage_admin import bootstrap_admin
-from backend.utils.logger import redact_mongodb_error
+from backend.utils.logger import (
+    classify_mongodb_error,
+    log_mongodb_failure,
+    redact_mongodb_error,
+)
 
 
 def test_mongodb_diagnostics_redact_uri_credentials():
@@ -14,6 +18,48 @@ def test_mongodb_diagnostics_redact_uri_credentials():
     assert "example%40password" not in message
     assert "aegis-user" not in message
     assert "<redacted MongoDB URI>" in message
+
+
+@pytest.mark.parametrize(
+    ("message", "error_type", "expected_category"),
+    [
+        ("TLSV1_ALERT_INTERNAL_ERROR", "ServerSelectionTimeoutError", "TLS handshake"),
+        ("CERTIFICATE_VERIFY_FAILED", "SSLError", "certificate verification"),
+        ("getaddrinfo failed", "ServerSelectionTimeoutError", "DNS resolution"),
+        ("connection timed out", "ServerSelectionTimeoutError", "network connectivity"),
+        ("No suitable servers found", "ServerSelectionTimeoutError", "server selection"),
+        ("Authentication failed", "OperationFailure", "authentication"),
+    ],
+)
+def test_mongodb_failure_diagnostic_categories(message, error_type, expected_category):
+    error = type(error_type, (Exception,), {})(message)
+    assert classify_mongodb_error(error) == expected_category
+
+
+def test_mongodb_failure_log_redacts_uri_and_identifies_tls(caplog):
+    import logging
+
+    uri = "mongodb+srv://aegis-user:example-password@cluster.example.mongodb.net/aegis"
+    logger = logging.getLogger("test.mongodb")
+    error = RuntimeError(f"TLSV1_ALERT_INTERNAL_ERROR while connecting to {uri}")
+
+    with caplog.at_level(logging.ERROR, logger="test.mongodb"):
+        log_mongodb_failure(logger, "ping", error, uri)
+
+    assert "category=TLS handshake" in caplog.text
+    assert "example-password" not in caplog.text
+    assert "aegis-user" not in caplog.text
+
+
+def test_missing_mongodb_uri_fails_instead_of_using_local_default():
+    with pytest.raises(RuntimeError, match="MONGODB_URI is missing"):
+        create_app(
+            {
+                "SECRET_KEY": "test-secret-key-with-sufficient-entropy",
+                "JWT_SECRET_KEY": "test-jwt-secret-key-with-sufficient-entropy",
+                "MONGO_URI": None,
+            }
+        )
 
 
 @pytest.fixture

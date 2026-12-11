@@ -17,14 +17,25 @@ import DataTable from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Overlays';
 import { ThreatAreaChart } from '../components/ui/Viz';
 import { SERIES_COLORS } from '../lib/colors';
+import { apiRequest } from '../lib/api';
 
 export default function Blocked() {
-  const { range, pushToast } = useApp();
+  const { range, pushToast, isAdmin } = useApp();
   const [selected, setSelected] = useState(null);
   const [reviewed, setReviewed] = useState({});
+  const [ipAddress, setIpAddress] = useState('');
+  const [blockReason, setBlockReason] = useState('');
+  const [blockDuration, setBlockDuration] = useState('60');
+  const [blockError, setBlockError] = useState('');
+  const [blockBusy, setBlockBusy] = useState(false);
   const { data: eventResult, error: eventsError, loading } =
     useApiResource(`/security/events?range=${range}&action=blocked&limit=500`);
   const { data: stats, error: statsError } = useApiResource(`/security/stats?range=${range}`);
+  const {
+    data: blockResult,
+    error: blockListError,
+    reload: reloadBlocks,
+  } = useApiResource(isAdmin ? '/admin/blocked-ips' : '/security/events?range=24h&action=blocked&limit=1');
   const rows = useMemo(
     () =>
       (eventResult?.events ?? []).map((event) => ({
@@ -65,6 +76,36 @@ export default function Blocked() {
       .slice(0, 5);
   }, [rows]);
   const totalBlocked = stats?.total_blocked_requests ?? rows.length;
+
+  const createIpBlock = async (event) => {
+    event.preventDefault();
+    setBlockError('');
+    setBlockBusy(true);
+    try {
+      await apiRequest('/admin/blocked-ips', {
+        method: 'POST',
+        body: { ipAddress, reason: blockReason, durationMinutes: Number(blockDuration) },
+      });
+      setIpAddress('');
+      setBlockReason('');
+      reloadBlocks();
+      pushToast('IP block is active in the request middleware.');
+    } catch (error) {
+      setBlockError(error.message);
+    } finally {
+      setBlockBusy(false);
+    }
+  };
+
+  const removeIpBlock = async (address) => {
+    try {
+      await apiRequest(`/admin/blocked-ips/${encodeURIComponent(address)}`, { method: 'DELETE' });
+      reloadBlocks();
+      pushToast(`Removed the block for ${address}.`);
+    } catch (error) {
+      setBlockError(error.message);
+    }
+  };
 
   const columns = [
     {
@@ -159,6 +200,42 @@ export default function Blocked() {
 
       {eventsError || statsError ? (
         <div className="form-banner form-banner--error" role="alert">{eventsError || statsError}</div>
+      ) : null}
+      {isAdmin ? (
+        <ChartCard title="Administrator IP controls" subtitle="Active blocks are checked by the request-monitoring middleware">
+          {blockListError || blockError ? <div className="form-banner form-banner--error" role="alert">{blockError || blockListError}</div> : null}
+          <form className="grid grid--2" onSubmit={createIpBlock}>
+            <label className="field">
+              <span className="field__label">IP address</span>
+              <input className="input" value={ipAddress} onChange={(event) => setIpAddress(event.target.value)} required />
+            </label>
+            <label className="field">
+              <span className="field__label">Duration (minutes)</span>
+              <input className="input" type="number" min="1" max="10080" value={blockDuration} onChange={(event) => setBlockDuration(event.target.value)} required />
+            </label>
+            <label className="field">
+              <span className="field__label">Reason</span>
+              <input className="input" value={blockReason} onChange={(event) => setBlockReason(event.target.value)} minLength="3" maxLength="500" required />
+            </label>
+            <div className="field" style={{ alignSelf: 'end' }}>
+              <Button type="submit" variant="primary" icon={Ban} disabled={blockBusy}>
+                {blockBusy ? 'Applying…' : 'Block IP'}
+              </Button>
+            </div>
+          </form>
+          <div className="list-rows" style={{ marginTop: 16 }}>
+            {(blockResult?.blocked_ips ?? []).map((block) => (
+              <div key={block.ipAddress} className="list-row">
+                <div className="list-row__main">
+                  <p className="list-row__title mono">{block.ipAddress}</p>
+                  <p className="list-row__sub">{block.reason} · {block.blockType === 'admin' ? `Admin ${block.blockedBy ?? ''}` : 'Automatic block'} · expires {formatDateTime(block.expiresAt)}</p>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => removeIpBlock(block.ipAddress)}>Unblock</Button>
+              </div>
+            ))}
+            {!blockResult?.blocked_ips?.length ? <p className="record-sub">No active IP blocks.</p> : null}
+          </div>
+        </ChartCard>
       ) : null}
       {loading && !eventResult ? <p className="record-sub" role="status">Loading blocked requests…</p> : null}
 

@@ -37,7 +37,9 @@ const SUB_PAGES = [
   { to: '/admin/intelligence', label: 'Threat intelligence', icon: Globe2 },
   { to: '/admin/analytics', label: 'Analytics', icon: Radar },
   { to: '/admin/reports', label: 'Reports', icon: FileText },
-  { to: '/admin/settings', label: 'Settings', icon: Settings },
+  { to: '/admin/rules', label: 'Detection rules', icon: Settings },
+  { to: '/admin/audit-logs', label: 'Audit logs', icon: FileText },
+  { to: '/admin/settings', label: 'System settings', icon: Settings },
   { to: '/admin/users', label: 'User management', icon: Users },
 ];
 
@@ -46,10 +48,12 @@ const ATTACK_LABELS = {
   xss: { name: 'Cross-Site Scripting', short: 'XSS', mitre: 'T1059.007' },
   brute_force: { name: 'Brute Force', short: 'Brute force', mitre: 'T1110' },
   path_traversal: { name: 'Path Traversal', short: 'Traversal', mitre: 'T1083' },
+  abnormal_request_rate: { name: 'Abnormal Request Rate', short: 'Rate anomaly', mitre: 'T1498' },
+  command_injection: { name: 'Command Injection', short: 'Command injection', mitre: 'T1059' },
 };
 
-const KPI_ICONS = { requests: Activity, threats: ShieldAlert, blocked: Ban, active: Siren, users: Users };
-const KPI_TONES = { requests: 'blue', threats: 'red', blocked: 'teal', active: 'amber', users: 'blue' };
+const KPI_ICONS = { requests: Activity, threats: ShieldAlert, blocked: Ban, incidents: Siren, users: Users, critical: ShieldAlert, active: Users };
+const KPI_TONES = { requests: 'blue', threats: 'red', blocked: 'teal', incidents: 'amber', users: 'blue', critical: 'red', active: 'teal' };
 
 export default function AdminOverview() {
   const { range, user } = useApp();
@@ -60,6 +64,8 @@ export default function AdminOverview() {
     useApiResource(`/security/events?range=${range}&limit=500`);
   const { data: accountResult, error: accountsError } =
     useApiResource('/admin/users?limit=100');
+  const { data: ruleResult, error: rulesError } = useApiResource('/admin/detection-rules');
+  const { data: activityResult, error: activityError } = useApiResource('/admin/audit-logs?limit=5');
 
   const attackSeries = useMemo(
     () =>
@@ -104,7 +110,7 @@ export default function AdminOverview() {
   );
   const events = eventResult?.events ?? [];
   const accounts = accountResult?.users ?? [];
-  const error = statsError || eventsError || accountsError;
+  const error = statsError || eventsError || accountsError || rulesError || activityError;
   const openEvents = events.filter((event) => event.status === 'Detected' || event.status === 'Investigating');
   const criticalOpen = openEvents.filter((event) => event.severity === 'Critical');
   const totalRequests = stats?.total_requests_inspected ?? 0;
@@ -115,8 +121,10 @@ export default function AdminOverview() {
         { id: 'requests', label: 'Total Requests', value: stats.total_requests_inspected },
         { id: 'threats', label: 'Threats Detected', value: stats.total_attacks_detected },
         { id: 'blocked', label: 'Blocked Requests', value: stats.total_blocked_requests },
-        { id: 'active', label: 'Open Incidents', value: stats.total_open_incidents },
-        { id: 'users', label: 'Active Accounts', value: accountResult?.active_count ?? 0 },
+        { id: 'incidents', label: 'Open Incidents', value: stats.total_open_incidents },
+        { id: 'critical', label: 'Critical Alerts', value: stats.severity_statistics?.Critical ?? 0 },
+        { id: 'users', label: 'Registered Users', value: accountResult?.total ?? 0 },
+        { id: 'active', label: 'Active Users', value: accountResult?.active_count ?? 0 },
       ]
     : [];
   const origins = [];
@@ -215,8 +223,21 @@ export default function AdminOverview() {
       </ChartCard>
 
       <div className="grid grid--2">
-        <ChartCard title="Security posture" subtitle="Control coverage by protected domain">
-          <div className="notice">The backend does not currently collect control-coverage telemetry.</div>
+        <ChartCard
+          title="Detection engine status"
+          subtitle="Live rule configuration applied by backend request inspection"
+          actions={<Button size="sm" variant="ghost" onClick={() => navigate('/admin/rules')}>Manage rules</Button>}
+        >
+          <div className="meta-list">
+            <div className="meta-row">
+              <span>Enabled rules</span>
+              <strong>{ruleResult?.rules?.filter((rule) => rule.enabled).length ?? '—'} / {ruleResult?.rules?.length ?? '—'}</strong>
+            </div>
+            <div className="meta-row">
+              <span>Disabled rules</span>
+              <strong>{ruleResult?.rules?.filter((rule) => !rule.enabled).map((rule) => rule.name).join(', ') || 'None'}</strong>
+            </div>
+          </div>
         </ChartCard>
 
         <ChartCard title="Attack category distribution" subtitle="Counts from persisted detection events">
@@ -283,6 +304,28 @@ export default function AdminOverview() {
             <p className="record-sub" style={{ padding: 18 }}>No security events have been recorded in this range.</p>
           ) : null}
         </div>
+      </ChartCard>
+
+      <ChartCard
+        title="Recent administrative activity"
+        subtitle="Audited system, user, detection and response changes"
+        actions={<Button size="sm" variant="ghost" onClick={() => navigate('/admin/audit-logs')}>View audit logs</Button>}
+      >
+        {(activityResult?.audit_logs ?? []).length ? (
+          <div className="list-rows">
+            {activityResult.audit_logs.map((entry) => (
+              <div key={entry.id} className="list-row">
+                <div className="list-row__main">
+                  <p className="list-row__title">{entry.action}</p>
+                  <p className="list-row__sub">Actor {entry.actorId}{entry.targetUserId ? ` · target ${entry.targetUserId}` : ''}</p>
+                </div>
+                <span className="record-sub">{relativeTime(entry.timestamp)}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="record-sub">No administrative actions have been recorded.</p>
+        )}
       </ChartCard>
 
       <div className="grid grid--3">

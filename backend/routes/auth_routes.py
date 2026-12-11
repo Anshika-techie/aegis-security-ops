@@ -85,7 +85,9 @@ def login():
                 endpoint=request.url_rule.rule if request.url_rule else "/<unmatched>",
                 method=request.method,
                 reason="Failed login threshold exceeded for an IP or account",
-                severity="high",
+                severity=(
+                    db.detection_rules.find_one({"rule_id": "brute_force"}) or {}
+                ).get("severity", "high"),
                 action="blocked",
                 status_code=429,
             )

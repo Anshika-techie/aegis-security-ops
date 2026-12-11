@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, Check, Download, FileText } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { apiRequest } from '../lib/api';
 import { useApiResource } from '../lib/useApiResource';
 import { RANGES, RANGE_MAP, REPORT_CATALOG } from '../data/mock';
 import { downloadCsv } from '../lib/csv';
@@ -12,6 +13,8 @@ const ATTACK_LABELS = {
   xss: 'Cross-Site Scripting',
   brute_force: 'Brute Force',
   path_traversal: 'Path Traversal',
+  abnormal_request_rate: 'Abnormal Request Rate',
+  command_injection: 'Command Injection',
 };
 
 const REPORT_SECTIONS = {
@@ -22,14 +25,21 @@ const REPORT_SECTIONS = {
 };
 
 export default function Reports() {
-  const { range, pushToast } = useApp();
+  const { range, pushToast, isAdmin } = useApp();
   const [selectedId, setSelectedId] = useState(REPORT_CATALOG[0].id);
   const [reportRange, setReportRange] = useState(range);
   const [lastExport, setLastExport] = useState(null);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const { data: stats, error: statsError, loading } =
     useApiResource(`/security/stats?range=${reportRange}`);
   const { data: blockedResult, error: blockedError } =
     useApiResource(`/security/events?range=${reportRange}&action=blocked&limit=500`);
+  const {
+    data: savedResult,
+    error: savedError,
+    reload: reloadSaved,
+  } = useApiResource('/reports?limit=100');
 
   const selected = REPORT_CATALOG.find((report) => report.id === selectedId) ?? REPORT_CATALOG[0];
   const blockedRows = blockedResult?.events ?? [];
@@ -130,21 +140,53 @@ export default function Reports() {
     pushToast(`“${selected.name}” exported as CSV.`);
   };
 
+  const saveReport = async () => {
+    setSaveBusy(true);
+    setSaveError('');
+    try {
+      await apiRequest('/reports', {
+        method: 'POST',
+        body: { type: selected.id, range: reportRange },
+      });
+      reloadSaved();
+      pushToast(`“${selected.name}” snapshot saved.`);
+    } catch (error) {
+      setSaveError(error.message);
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+
+  const removeSavedReport = async (report) => {
+    try {
+      await apiRequest(`/reports/${report.id}`, { method: 'DELETE' });
+      reloadSaved();
+      pushToast('Saved report deleted.');
+    } catch (error) {
+      setSaveError(error.message);
+    }
+  };
+
   return (
     <>
       <PageHeader
-        eyebrow="Operations"
+        eyebrow={isAdmin ? 'Administrator · Reporting' : 'Operations'}
         title="Reports"
-        description="Export summaries derived from persisted security events and request metrics."
+        description={`${isAdmin ? 'Organisation-wide ' : ''}export summaries derived from persisted security events and request metrics.`}
         actions={
-          <Button variant="primary" icon={Download} onClick={exportReport} disabled={loading || Boolean(statsError || blockedError)}>
-            Export report
-          </Button>
+          <div className="inline">
+            <Button icon={FileText} onClick={saveReport} disabled={saveBusy || loading || Boolean(statsError || blockedError)}>
+              {saveBusy ? 'Saving…' : 'Save snapshot'}
+            </Button>
+            <Button variant="primary" icon={Download} onClick={exportReport} disabled={loading || Boolean(statsError || blockedError)}>
+              Export report
+            </Button>
+          </div>
         }
       />
 
-      {statsError || blockedError ? (
-        <div className="form-banner form-banner--error" role="alert">{statsError || blockedError}</div>
+      {statsError || blockedError || saveError || savedError ? (
+        <div className="form-banner form-banner--error" role="alert">{saveError || statsError || blockedError || savedError}</div>
       ) : null}
       {loading && !stats ? <p className="record-sub" role="status">Loading report data…</p> : null}
 
@@ -247,6 +289,24 @@ export default function Reports() {
           </ChartCard>
         </div>
       </div>
+
+      <ChartCard title={isAdmin ? 'Saved team reports' : 'My saved reports'} subtitle="Snapshots are persisted by the API and include database-derived metrics">
+        <div className="list-rows">
+          {(savedResult?.reports ?? []).map((report) => (
+            <div key={report.id} className="list-row">
+              <div className="list-row__main">
+                <p className="list-row__title">{report.name}</p>
+                <p className="list-row__sub">{report.type} · {report.range} · created {formatDate(report.createdAt)}</p>
+                <p className="list-row__sub">
+                  {formatNumber(report.snapshot.totalRequestsInspected)} inspected · {formatNumber(report.snapshot.totalAttackEvents)} events · {formatNumber(report.snapshot.totalBlockedRequests)} blocked
+                </p>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => removeSavedReport(report)}>Delete</Button>
+            </div>
+          ))}
+          {!savedResult?.reports?.length ? <p className="record-sub">No saved reports yet. Save a snapshot to create one.</p> : null}
+        </div>
+      </ChartCard>
     </>
   );
 }

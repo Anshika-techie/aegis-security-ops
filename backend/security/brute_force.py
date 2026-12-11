@@ -38,9 +38,17 @@ def record_failed_login(db, ip_address, email, config):
             "timestamp": {"$gte": window_start},
         }
     )
-    limit = config["LOGIN_MAX_FAILED_ATTEMPTS"]
-    blocked = ip_failures >= limit or account_failures >= limit
+    rule = db.detection_rules.find_one({"rule_id": "brute_force"})
+    rule_enabled = rule.get("enabled", True) if rule else True
+    limit = rule.get("threshold", config["LOGIN_MAX_FAILED_ATTEMPTS"]) if rule else config["LOGIN_MAX_FAILED_ATTEMPTS"]
+    blocked = bool(rule_enabled and (ip_failures >= limit or account_failures >= limit))
     if blocked:
+        system_settings = db.system_settings.find_one({"_id": "global"}) or {}
+        settings = system_settings.get("settings", {})
+        block_duration = settings.get(
+            "ipBlockDurationMinutes",
+            config["IP_BLOCK_DURATION_MINUTES"],
+        )
         db.blocked_ips.update_one(
             {"ip_address": ip_address},
             {
@@ -48,7 +56,8 @@ def record_failed_login(db, ip_address, email, config):
                     "ip_address": ip_address,
                     "reason": "Repeated failed authentication attempts",
                     "created_at": now,
-                    "expires_at": now + timedelta(minutes=config["IP_BLOCK_DURATION_MINUTES"]),
+                    "expires_at": now + timedelta(minutes=block_duration),
+                    "block_type": "automatic",
                 }
             },
             upsert=True,

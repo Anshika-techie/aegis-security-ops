@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { useApiResource } from '../lib/useApiResource';
@@ -9,7 +9,17 @@ export default function AdminUsers() {
   const { user } = useApp();
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
-  const { data: result, error: usersError, loading, reload } = useApiResource('/admin/users?limit=100');
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [activeFilter, setActiveFilter] = useState('');
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ limit: '100' });
+    if (search.trim()) params.set('q', search.trim());
+    if (roleFilter) params.set('role', roleFilter);
+    if (activeFilter) params.set('active', activeFilter);
+    return `/admin/users?${params}`;
+  }, [search, roleFilter, activeFilter]);
+  const { data: result, error: usersError, loading, reload } = useApiResource(query);
   const { data: auditResult, error: auditError, reload: reloadAudit } = useApiResource('/admin/audit-logs?limit=100');
   const accounts = result?.users ?? [];
   const auditLogs = auditResult?.audit_logs ?? [];
@@ -45,6 +55,28 @@ export default function AdminUsers() {
       ) : null}
 
       <ChartCard title="Workspace accounts" subtitle="Account changes are enforced by the backend">
+        <div className="grid grid--3" style={{ marginBottom: 14 }}>
+          <label className="field">
+            <span className="field__label">Search name or email</span>
+            <input className="input" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+          </label>
+          <label className="field">
+            <span className="field__label">Role</span>
+            <select className="select" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
+              <option value="">All roles</option>
+              <option value="admin">Admin</option>
+              <option value="analyst">Analyst</option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">Status</span>
+            <select className="select" value={activeFilter} onChange={(event) => setActiveFilter(event.target.value)}>
+              <option value="">All statuses</option>
+              <option value="true">Active</option>
+              <option value="false">Disabled</option>
+            </select>
+          </label>
+        </div>
         {loading ? <p className="record-sub" role="status">Loading accounts…</p> : null}
         <div className="list-rows">
           {accounts.map((account) => {

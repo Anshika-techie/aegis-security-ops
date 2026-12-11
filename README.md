@@ -108,16 +108,17 @@ Authenticated routes render inside `AppLayout` (sidebar + topbar). `ProtectedRou
 
 ### State and persistence
 
-A single React context (`AppContext`) owns app-wide state; pages consume it via `useApp()`.
+A single React context (`AppContext`) owns authentication and shared UI state; pages consume it via `useApp()`. Admin and Analyst use distinct protected route trees, layouts, sidebars and dashboards. Shared monitoring pages adapt their descriptions to the active role; Admin-only management controls remain on protected routes and APIs.
 
 - The JWT access token is held in browser `sessionStorage`; accounts, roles, profile, and account settings are stored by the backend in MongoDB.
+- Existing user documents without a `role` are assigned `analyst` at startup; already assigned roles are not changed by this migration.
 - Global date range (`24h` · `7d` · `30d` · `90d`, default `30d`) is shared by every page.
 - Also in context: sidebar collapse state, mobile nav state, notification read state, toast queue (max 3, auto-dismiss after 4.2s), and per-session event review flags.
 - Sidebar collapse and a few non-account UI preferences remain local to the browser. Account credentials are never stored in frontend local storage.
 
 ### Data layer
 
-`src/data/mock.js` still contains illustrative content for the intelligence feed and non-persisted UI features. Its legacy security-event fixtures are not used by the API-backed dashboard or monitoring pages. Dashboard statistics, events, attacks, blocked requests, report previews, user accounts, profiles and account preferences are loaded from the Flask API and MongoDB.
+Dashboard statistics, events, attacks, blocked requests, threat-intelligence entries, saved report snapshots, user accounts, profiles, and account preferences are loaded from the Flask API and MongoDB. Global-search results and notifications are based on persisted security events. The report catalog describes available report templates; it is not presented as saved report history.
 
 | Legacy fixture in `mock.js` | Size / values |
 | --- | --- |
@@ -214,8 +215,8 @@ Requires Python 3.10+ and MongoDB 6+ (local or hosted).
    python -m backend.app
    ```
 
-   The development server listens on `http://127.0.0.1:5000`; `GET /api/health` reports API/database readiness. Use a production WSGI server and HTTPS for deployment.
-5. In another terminal, start the frontend as described above. It connects to `http://127.0.0.1:5000/api` by default; set `VITE_API_BASE_URL` when the API is hosted elsewhere.
+   The development server listens on `http://127.0.0.1:5001`; `GET /api/health` reports API/database readiness. Use a production WSGI server and HTTPS for deployment.
+5. In another terminal, start the frontend as described above. It connects to `http://127.0.0.1:5001/api` by default; set `VITE_API_BASE_URL` when the API is hosted elsewhere.
 
 `CORS_ORIGINS` is a comma-separated allowlist. Configure trusted proxy networking separately; by default the backend uses the direct peer IP and does not trust forwarded-IP headers. Newly registered users are analysts. Run `python -m backend.manage_admin` interactively to bootstrap the first admin or promote an existing account.
 
@@ -223,7 +224,7 @@ The API health endpoint reports the backend's current database connection state.
 
 ### Detection and data handling
 
-The middleware inspects URL paths, query parameters, JSON bodies, and URL-encoded form bodies. It intentionally does not parse arbitrary/binary or multipart uploads. High-confidence SQLi, XSS and traversal matches are rejected with HTTP 403; temporarily blocked IPs receive HTTP 429. SQL injection signatures are detected as suspicious input—the backend uses MongoDB and does not execute SQL. Failed-login attempts are retained for 30 days, security events expire according to `SECURITY_EVENT_RETENTION_DAYS`, and IP blocks expire automatically. Security-event documents contain a reason and request metadata only, never request bodies, passwords, bearer tokens or authorization headers.
+The middleware inspects URL paths, query parameters, JSON bodies, and URL-encoded form bodies. It intentionally does not parse arbitrary/binary or multipart uploads. Enabled SQLi, XSS, traversal, and command-injection rules reject matching requests with HTTP 403; enabled abnormal request-rate detection and active IP blocks return HTTP 429. SQL injection signatures are detected as suspicious input—the backend uses MongoDB and does not execute SQL. Detection rule settings persist in MongoDB and are read by the request-inspection middleware. Failed-login attempts are retained for 30 days, security events expire according to `SECURITY_EVENT_RETENTION_DAYS`, and IP blocks expire automatically. Security-event documents contain a reason and request metadata only, never request bodies, passwords, bearer tokens or authorization headers.
 
 ### API endpoints
 
@@ -239,12 +240,22 @@ All API responses are JSON. Protected endpoints require `Authorization: Bearer <
 | `GET`, `PUT` | `/api/auth/settings` | JWT | Read or persist account preferences |
 | `GET` | `/api/security/events?range=30d&limit=100` | JWT | Paginated event history with matching total; supported ranges are `24h`, `7d`, `30d`, `90d` |
 | `GET` | `/api/security/events?range=30d&action=blocked` | JWT | Paginated blocked event records |
+| `GET` | `/api/security/events?q=term` | JWT | Search persisted event identifiers, types, sources, endpoints and reasons |
 | `GET` | `/api/security/stats?range=30d` | JWT | MongoDB-derived inspection, attack, block, severity, daily and attack-family statistics |
-| `GET` | `/api/admin/blocked-ips` | Admin JWT | List active temporary IP blocks |
-| `GET` | `/api/admin/users` | Admin JWT | List accounts without password hashes |
+| `GET` | `/api/intelligence` | JWT | Search available persistent intelligence entries; Analysts see active entries |
+| `GET`, `POST`, `DELETE` | `/api/reports` | JWT | List, generate and delete saved report snapshots; Analysts can access their own |
+| `GET` | `/api/admin/blocked-ips` | Admin JWT | List active temporary and administrator-managed IP blocks |
+| `POST` | `/api/admin/blocked-ips` | Admin JWT | Block an IP address enforced by request middleware |
+| `DELETE` | `/api/admin/blocked-ips/<ip>` | Admin JWT | Unblock an IP address |
+| `GET` | `/api/admin/users?q=term&role=analyst&active=true` | Admin JWT | Search/filter accounts without password hashes |
 | `PATCH` | `/api/admin/users/<id>/role` | Admin JWT | Change analyst/admin role with last-admin protections and audit logging |
 | `PATCH` | `/api/admin/users/<id>/status` | Admin JWT | Activate/deactivate accounts with last-admin protections and audit logging |
-| `GET` | `/api/admin/audit-logs` | Admin JWT | List administrative account-change audit records |
+| `GET` | `/api/admin/detection-rules` | Admin JWT | Read persisted detection-rule settings |
+| `PATCH` | `/api/admin/detection-rules/<rule_id>` | Admin JWT | Update rule enablement, severity and supported thresholds |
+| `GET`, `PUT` | `/api/admin/system-settings` | Admin JWT | Read/update supported global block-duration setting |
+| `POST` | `/api/admin/intelligence` | Admin JWT | Create a persistent threat-intelligence entry |
+| `PATCH`, `DELETE` | `/api/admin/intelligence/<id>` | Admin JWT | Update or deactivate an intelligence entry |
+| `GET` | `/api/admin/audit-logs` | Admin JWT | List administrative user, rule, IP, settings, intelligence and report audit records |
 
 Security-event records contain attack type, source IP, endpoint, method, timestamp, reason, severity, action and response status. Registration and login return generic validation/authentication errors; repeated failed login attempts trigger a configurable temporary IP block.
 
@@ -263,16 +274,17 @@ There is no `test` or `lint` script configured.
 ## Configuration
 
 - **Dev server** — `vite.config.js` sets `port: 5173` and `host: '0.0.0.0'` (reachable from other devices on the network).
-- **Frontend API** — `VITE_API_BASE_URL` optionally overrides the default `http://127.0.0.1:5000/api`.
+- **Frontend API** — `VITE_API_BASE_URL` optionally overrides the default `http://127.0.0.1:5001/api`.
 - **Backend settings** — see `backend\.env.example` for MongoDB, secret, CORS, JWT and brute-force settings.
+- **MongoDB connection failures** — startup logs report a safe failure category (DNS, network, TLS handshake, certificate verification, authentication, or server selection) without logging the connection URI. TLS certificate verification remains enabled. For Atlas TLS failures, confirm the cluster is active, the current public egress IP is allowed in Atlas Network Access, and VPN, antivirus, firewall, or other TLS inspection is not interrupting outbound MongoDB traffic.
 - **Theme** — colours, spacing and typography come from `src/styles/tokens.css`; the browser theme colour is set in `index.html` (`#10151B`).
-- **Illustrative data** — threat advisories and IOC entries remain fixtures in `src/data/mock.js`; they are not live intelligence.
+- **Threat intelligence** — entries are managed by Admins and stored in MongoDB; automatic external feed ingestion and live IOC correlation are not configured.
 
 ## Known limitations
 
 - **Atlas connectivity depends on local configuration.** A valid URI, network access and Atlas IP allowlisting are required. No live Atlas persistence is claimed without a successful health check.
-- **Detection limits.** The backend inspects supported request content and persists event metadata; it does not collect source geolocation, analyst accuracy outcomes, latency, or external IOC matches.
-- **Settings limits.** Preferences are persisted, but notification delivery, MFA, session listing/revocation, and runtime policy configuration are not implemented.
+- **Detection limits.** The backend inspects supported request content and persists event metadata; it does not collect source geolocation, analyst accuracy outcomes, latency, or external IOC matches. Request-rate thresholds are applied per observed source IP and time window; proxy deployments must configure trusted client-IP handling separately.
+- **Settings limits.** Account preferences and the supported global failed-login IP-block duration are persisted. Notification delivery, MFA, session listing/revocation, and additional runtime system settings are not implemented.
 - **Forgot-password delivery is not implemented.** The login UI directs users to their workspace administrator.
 - **Session-scoped review state.** "Reviewed" flags and notification read state are local to the session and reset on reload.
 - **Frontend test/lint scripts are not configured.** Backend tests run with `python -m pytest backend\tests`.
